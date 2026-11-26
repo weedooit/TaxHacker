@@ -7,3 +7,7 @@ node_modules
 .DS_Store
 upload
 data
+
+# Dokploy may write an environment file beside a nested Compose file.
+**/.env
+**/.env.*

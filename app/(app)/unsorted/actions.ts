@@ -1,7 +1,7 @@
 "use server"
 
 import { AnalysisResult, analyzeTransaction } from "@/ai/analyze"
-import { AnalyzeAttachment, loadAttachmentsForAI } from "@/ai/attachments"
+import { type InvoicePage, loadAttachmentsForAI } from "@/ai/attachments"
 import { buildLLMPrompt } from "@/ai/prompt"
 import { fieldsToJsonSchema } from "@/ai/schema"
 import { transactionFormSchema } from "@/forms/transactions"
@@ -15,6 +15,10 @@ import {
   unsortedFilePath,
 } from "@/lib/files"
 import { DEFAULT_PROMPT_ANALYSE_NEW_FILE } from "@/models/defaults"
+import { getSettings } from "@/models/settings"
+import { getFields } from "@/models/fields"
+import { getCategories } from "@/models/categories"
+import { getProjects } from "@/models/projects"
 import { createFile, deleteFile, getFileById, updateFile } from "@/models/files"
 import {
   createTransaction,
@@ -23,22 +27,19 @@ import {
   findDuplicateTransaction,
 } from "@/models/transactions"
 import { updateUser } from "@/models/users"
-import { Category, Field, File, Project, Transaction } from "@/prisma/client"
+import { Transaction } from "@/prisma/client"
 import { randomUUID } from "crypto"
 import { mkdir, readFile, rename, writeFile } from "fs/promises"
 import { revalidatePath } from "next/cache"
 import path from "path"
 
 export async function analyzeFileAction(
-  file: File,
-  settings: Record<string, string>,
-  fields: Field[],
-  categories: Category[],
-  projects: Project[]
+  fileId: string
 ): Promise<ActionState<AnalysisResult>> {
   const user = await getCurrentUser()
 
-  if (!file || file.userId !== user.id) {
+  const ownedFile = fileId ? await getFileById(fileId, user.id) : null
+  if (!ownedFile) {
     return { success: false, error: "File not found or does not belong to the user" }
   }
 
@@ -56,14 +57,17 @@ export async function analyzeFileAction(
     }
   }
 
-  let attachments: AnalyzeAttachment[] = []
+  let attachments: InvoicePage[] = []
   try {
-    attachments = await loadAttachmentsForAI(user, file)
+    attachments = await loadAttachmentsForAI(user, ownedFile)
   } catch (error) {
     console.error("Failed to retrieve files:", error)
     return { success: false, error: "Failed to retrieve files: " + error }
   }
 
+  const [settings, fields, categories, projects] = await Promise.all([
+    getSettings(user.id), getFields(user.id), getCategories(user.id), getProjects(user.id),
+  ])
   const prompt = buildLLMPrompt(
     settings.prompt_analyse_new_file || DEFAULT_PROMPT_ANALYSE_NEW_FILE,
     fields,
@@ -73,9 +77,7 @@ export async function analyzeFileAction(
 
   const schema = fieldsToJsonSchema(fields)
 
-  const results = await analyzeTransaction(prompt, schema, attachments, file.id, user.id)
-
-  console.log("Analysis results:", results)
+  const results = await analyzeTransaction(prompt, schema, attachments, ownedFile.id, user.id)
 
   if (results.data?.tokensUsed && results.data.tokensUsed > 0) {
     await updateUser(user.id, { aiBalance: { decrement: 1 } })

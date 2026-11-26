@@ -21,6 +21,7 @@ import { DuplicateModal } from "../transactions/duplicate-modal"
 import { ActionState } from "@/lib/actions"
 import { Transaction } from "@/prisma/client"
 import { deleteTransactionAction } from "@/app/(app)/transactions/actions"
+import { savedModelReading } from "@/lib/model-reading"
 
 export default function AnalyzeForm({
   file,
@@ -38,6 +39,7 @@ export default function AnalyzeForm({
   settings: Record<string, string>
 }) {
   const { showNotification } = useNotification()
+  const [reading, setReading] = useState(() => savedModelReading(file.metadata))
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [analyzeStep, setAnalyzeStep] = useState<string>("")
   const [analyzeError, setAnalyzeError] = useState<string>("")
@@ -65,7 +67,7 @@ export default function AnalyzeForm({
       merchant: "",
       description: "",
       type: settings.default_type,
-      total: 0.0,
+      total: "" as string | number,
       currencyCode: settings.default_currency,
       convertedTotal: 0.0,
       convertedCurrencyCode: settings.default_currency,
@@ -166,19 +168,18 @@ export default function AnalyzeForm({
     setAnalyzeError("")
     try {
       setAnalyzeStep("Analyzing...")
-      const results = await analyzeFileAction(file, settings, fields, categories, projects)
-
-      console.log("Analysis results:", results)
+      const results = await analyzeFileAction(file.id)
 
       if (!results.success) {
         setAnalyzeError(results.error ? results.error : "Something went wrong...")
       } else {
+        setReading(results.data?.reading || null)
         const nonEmptyFields = Object.fromEntries(
           Object.entries(results.data?.output || {}).filter(
             ([_, value]) => value !== null && value !== undefined && value !== ""
           )
         )
-        setFormData({ ...formData, ...nonEmptyFields })
+        setFormData((current) => ({ ...current, ...nonEmptyFields }))
       }
     } catch (error) {
       console.error("Analysis failed:", error)
@@ -196,22 +197,40 @@ export default function AnalyzeForm({
           <Badge variant="outline">This file has been split up</Badge>
         </div>
       ) : (
-        <Button className="w-full mb-6 py-6 text-lg" onClick={startAnalyze} disabled={isAnalyzing} data-analyze-button>
-          {isAnalyzing ? (
-            <>
-              <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-              <span>{analyzeStep}</span>
-            </>
-          ) : (
-            <>
-              <Brain className="mr-1 h-4 w-4" />
-              <span>Analyze with AI</span>
-            </>
-          )}
-        </Button>
+        <div className="mb-4 flex flex-wrap items-end gap-2">
+          <Button className="min-h-11 flex-1 text-base" onClick={startAnalyze} disabled={isAnalyzing} data-analyze-button>
+            {isAnalyzing ? (
+              <>
+                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                <span>{analyzeStep}</span>
+              </>
+            ) : (
+              <>
+                <Brain className="mr-1 h-4 w-4" />
+                <span>Analyze with AI</span>
+              </>
+            )}
+          </Button>
+        </div>
       )}
 
       <div>{analyzeError && <FormError>{analyzeError}</FormError>}</div>
+      {reading && (
+        <section aria-label="Raw model output" className="mb-5 min-w-0 space-y-2">
+          <h3 className="text-sm font-semibold">Raw model output · {reading.model}</h3>
+          {reading.text ? (
+            <pre tabIndex={0} dir="auto" className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted p-3 text-sm">{reading.text}</pre>
+          ) : <p className="text-sm text-muted-foreground">The model returned no text.</p>}
+          {reading.pages && (
+            <details className="text-sm">
+              <summary className="cursor-pointer font-medium">Raw OCR response (JSON)</summary>
+              {reading.pages.map((page, index) => (
+                <pre key={index} tabIndex={0} aria-label={`Page ${index + 1}`} className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-md border p-3 text-xs">{page}</pre>
+              ))}
+            </details>
+          )}
+        </section>
+      )}
 
       <form className="space-y-4" action={saveAsTransaction}>
         <input type="hidden" name="fileId" value={file.id} />
@@ -246,13 +265,11 @@ export default function AnalyzeForm({
             title={fieldMap.total.name}
             name="total"
             type="number"
-            step="0.01"
-            value={formData.total || ""}
+            step="any"
+            value={formData.total}
             onChange={(e) => {
-              const newValue = parseFloat(e.target.value || "0")
-              if (!isNaN(newValue)) {
-                setFormData((prev) => ({ ...prev, total: newValue }))
-              }
+              const value = e.target.value
+              setFormData((prev) => ({ ...prev, total: value }))
             }}
             className="w-32"
             required={fieldMap.total.isRequired}
@@ -278,10 +295,10 @@ export default function AnalyzeForm({
           />
         </div>
 
-        {formData.total != 0 && formData.currencyCode && formData.currencyCode !== settings.default_currency && (
+        {Number(formData.total) !== 0 && formData.currencyCode && formData.currencyCode !== settings.default_currency && (
           <ToolWindow title={`Exchange rate on ${format(new Date(formData.issuedAt || Date.now()), "LLLL dd, yyyy")}`}>
             <CurrencyConverterTool
-              originalTotal={formData.total}
+              originalTotal={Number(formData.total)}
               originalCurrencyCode={formData.currencyCode}
               targetCurrencyCode={settings.default_currency}
               date={new Date(formData.issuedAt || Date.now())}
@@ -338,6 +355,10 @@ export default function AnalyzeForm({
           required={fieldMap.note.isRequired}
         />
 
+        {reading?.pages && !fieldMap.vat && (
+          <FormInput title="VAT amount" name="vat" value={String(formData["vat" as keyof typeof formData] ?? "")}
+            onChange={(e) => setFormData(prev => ({ ...prev, vat: e.target.value }))} />
+        )}
         {extraFields.map((field) => (
           <FormInput
             key={field.code}
@@ -353,7 +374,7 @@ export default function AnalyzeForm({
 
         {formData.items && formData.items.length > 0 && (
           <ToolWindow title="Detected items">
-            <ItemsDetectTool file={file} data={formData} />
+            <ItemsDetectTool file={file} data={{ ...formData, total: Number(formData.total) }} />
           </ToolWindow>
         )}
 

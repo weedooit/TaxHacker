@@ -6,7 +6,7 @@ import { FormError } from "@/components/forms/error"
 import { FormTextarea } from "@/components/forms/simple"
 import { Button } from "@/components/ui/button"
 import { Card, CardTitle } from "@/components/ui/card"
-import { PROVIDERS } from "@/lib/llm-providers"
+import { isCustomProvider, providerMeta, PROVIDERS } from "@/lib/llm-providers"
 import { Field } from "@/prisma/client"
 import type { DragEndEvent } from "@dnd-kit/core"
 import { closestCenter, DndContext, PointerSensor, useSensor, useSensors } from "@dnd-kit/core"
@@ -17,13 +17,13 @@ import { useActionState, useState } from "react"
 
 function getInitialProviderOrder(settings: Record<string, string>) {
   let order: string[] = []
-  if (!settings.llm_providers) {
+  if (settings.llm_providers === undefined) {
     order = ["openai", "google", "mistral", "openai_compatible"]
   } else {
     order = settings.llm_providers.split(",").map((p) => p.trim())
   }
   // Remove duplicates and keep only valid providers
-  return order.filter((key, idx) => PROVIDERS.some((p) => p.key === key) && order.indexOf(key) === idx)
+  return order.filter((key, idx) => Boolean(providerMeta(key)) && order.indexOf(key) === idx)
 }
 
 export default function LLMSettingsForm({
@@ -41,13 +41,14 @@ export default function LLMSettingsForm({
   // Controlled values for each provider
   const [providerValues, setProviderValues] = useState(() => {
     const values: Record<string, { apiKey: string; model: string; baseUrl: string }> = {}
-    PROVIDERS.forEach((provider) => {
+    for (const id of [...new Set([...PROVIDERS.map((p) => p.key), ...getInitialProviderOrder(settings)])]) {
+      const provider = providerMeta(id)!
       values[provider.key] = {
-        apiKey: settings[provider.apiKeyName],
+        apiKey: settings[provider.apiKeyName] || "",
         model: settings[provider.modelName] || provider.defaultModelName,
         baseUrl: provider.baseUrlName ? settings[provider.baseUrlName] || provider.defaultBaseUrl || "" : "",
       }
-    })
+    }
     return values
   })
 
@@ -68,11 +69,24 @@ export default function LLMSettingsForm({
           <div className="space-y-2">
             <label className="text-sm font-medium">LLM providers</label>
             <DndProviderBlocks
+              settings={settings}
               providerOrder={providerOrder}
               setProviderOrder={setProviderOrder}
               providerValues={providerValues}
               handleProviderValueChange={handleProviderValueChange}
             />
+            <label className="block text-sm">Add a provider
+              <select className="ml-2 rounded border px-2 py-1" value="" onChange={(event) => {
+                if (!event.target.value) return
+                const id = event.target.value === "custom" ? "custom_" + crypto.randomUUID() : event.target.value
+                setProviderOrder((order) => [...order, id])
+              }}>
+                <option value="">Choose a provider</option>
+                {PROVIDERS.filter((p) => !providerOrder.includes(p.key)).map((p) =>
+                  <option key={p.key} value={p.key}>{p.label}</option>)}
+                <option value="custom">Custom provider</option>
+              </select>
+            </label>
             <small className="text-muted-foreground">Drag provider blocks to reorder. First is highest priority.</small>
           </div>
         )}
@@ -129,6 +143,7 @@ export default function LLMSettingsForm({
 }
 
 type DndProviderBlocksProps = {
+  settings: Record<string, string>
   providerOrder: string[]
   setProviderOrder: React.Dispatch<React.SetStateAction<string[]>>
   providerValues: Record<string, { apiKey: string; model: string; baseUrl: string }>
@@ -136,6 +151,7 @@ type DndProviderBlocksProps = {
 }
 
 function DndProviderBlocks({
+  settings,
   providerOrder,
   setProviderOrder,
   providerValues,
@@ -152,13 +168,14 @@ function DndProviderBlocks({
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
       <SortableContext items={providerOrder} strategy={verticalListSortingStrategy}>
-        {providerOrder.map((providerKey, idx) => (
+        {providerOrder.map((providerKey) => (
           <SortableProviderBlock
             key={providerKey}
             id={providerKey}
-            idx={idx}
+            settings={settings}
+            onRemove={() => setProviderOrder((order) => order.filter((key) => key !== providerKey))}
             providerKey={providerKey}
-            value={providerValues[providerKey]}
+            value={providerValues[providerKey] || { apiKey: "", model: "", baseUrl: "" }}
             handleValueChange={handleProviderValueChange}
           />
         ))}
@@ -169,16 +186,18 @@ function DndProviderBlocks({
 
 type SortableProviderBlockProps = {
   id: string
-  idx: number
+  settings: Record<string, string>
+  onRemove: () => void
   providerKey: string
   value: { apiKey: string; model: string; baseUrl: string }
   handleValueChange: (providerKey: string, field: "apiKey" | "model" | "baseUrl", value: string) => void
 }
 
-function SortableProviderBlock({ id, idx, providerKey, value, handleValueChange }: SortableProviderBlockProps) {
+function SortableProviderBlock({ id, settings, onRemove, providerKey, value, handleValueChange }: SortableProviderBlockProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
 
-  const provider = PROVIDERS.find((p) => p.key === providerKey)
+  const provider = providerMeta(providerKey)
+  const custom = isCustomProvider(providerKey)
   if (!provider) return null
   return (
     <div
@@ -200,21 +219,40 @@ function SortableProviderBlock({ id, idx, providerKey, value, handleValueChange 
         >
           <GripVertical className="w-5 h-5 text-muted-foreground" />
         </span>
-        <span className="font-semibold">{provider.label}</span>
+        {custom ? (
+          <>
+            <input aria-label="Provider name" name={id + "_label"} defaultValue={settings[id + "_label"] || ""}
+              placeholder="Provider name" required maxLength={80} className="min-w-0 flex-1 rounded border px-2 py-1" />
+            <Button type="button" variant="ghost" size="sm" onClick={onRemove}>Remove</Button>
+          </>
+        ) : <span className="font-semibold">{provider.label}</span>}
       </div>
+      {custom && (
+        <label className="text-sm">API format
+          <select name={id + "_format"} defaultValue={settings[id + "_format"] || "chat"}
+            className="ml-2 rounded border px-2 py-1">
+            <option value="chat">OpenAI-compatible chat</option>
+            <option value="ocr">OCR (multipart /ocr)</option>
+          </select>
+        </label>
+      )}
       <div className="flex flex-row gap-4 items-center">
         <input
-          type="text"
+          type="password"
+          autoComplete={custom ? "new-password" : "off"}
+          aria-label="API key"
           name={provider.apiKeyName}
-          value={value.apiKey}
+          value={value.apiKey || ""}
           onChange={(e) => handleValueChange(provider.key, "apiKey", e.target.value)}
           className="flex-1 border rounded px-2 py-1"
-          placeholder={provider.baseUrlName ? "API key (optional)" : "API key"}
+          placeholder={custom ? "API key (blank keeps the saved key)" : provider.baseUrlName ? "API key (optional)" : "API key"}
         />
         <input
           type="text"
           name={provider.modelName}
-          value={value.model}
+          required={custom}
+          aria-label="Model name"
+          value={value.model || ""}
           onChange={(e) => handleValueChange(provider.key, "model", e.target.value)}
           className="flex-1 border rounded px-2 py-1"
           placeholder="Model name"
@@ -224,7 +262,9 @@ function SortableProviderBlock({ id, idx, providerKey, value, handleValueChange 
         <input
           type="text"
           name={provider.baseUrlName}
-          value={value.baseUrl}
+          required={custom}
+          aria-label="Base URL"
+          value={value.baseUrl || ""}
           onChange={(e) => handleValueChange(provider.key, "baseUrl", e.target.value)}
           className="w-full border rounded px-2 py-1"
           placeholder="Base URL (e.g. http://localhost:11434/v1)"

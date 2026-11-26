@@ -16,7 +16,10 @@ import { createCategory, deleteCategory, updateCategory } from "@/models/categor
 import { createCurrency, deleteCurrency, updateCurrency } from "@/models/currencies"
 import { createField, deleteField, updateField } from "@/models/fields"
 import { createProject, deleteProject, updateProject } from "@/models/projects"
-import { SettingsMap, updateSettings } from "@/models/settings"
+import { getSettings, SettingsMap, updateSettings } from "@/models/settings"
+import { prisma } from "@/lib/db"
+import { isCustomProvider, providerMeta } from "@/lib/llm-providers"
+import config from "@/lib/config"
 import { updateUser } from "@/models/users"
 import { Prisma, User } from "@/prisma/client"
 import { revalidatePath } from "next/cache"
@@ -33,13 +36,47 @@ export async function saveSettingsAction(
     return { success: false, error: validatedForm.error.message }
   }
 
-  for (const key in validatedForm.data) {
-    const value = validatedForm.data[key as keyof typeof validatedForm.data]
-    if (value !== undefined) {
-      await updateSettings(user.id, key, value)
-    }
+  const changes = new Map<string, string>()
+  for (const [key, value] of Object.entries(validatedForm.data)) {
+    if (formData.has(key) && typeof value === "string") changes.set(key, value)
   }
 
+  if (changes.has("llm_providers")) {
+    const order = changes.get("llm_providers")!.split(",").filter(Boolean)
+    if (!config.selfHosted.isEnabled || order.some((id) => !providerMeta(id)) || new Set(order).size !== order.length) {
+      return { success: false, error: "Invalid provider order" }
+    }
+    const existing = await getSettings(user.id, true)
+    for (const id of order.filter(isCustomProvider)) {
+      const field = (suffix: string) => String(formData.get(id + suffix) || "").trim()
+      const label = field("_label"), model = field("_model"), baseUrl = field("_base_url")
+      const format = field("_format"), key = field("_api_key")
+      let url: URL
+      try { url = new URL(baseUrl) } catch { return { success: false, error: "Enter a valid provider base URL" } }
+      if (!label || label.length > 80 || !model || model.length > 200 || !["ocr", "chat"].includes(format) ||
+          !["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+        return { success: false, error: "Check the custom provider name, model, API format and base URL" }
+      }
+      if (!key && existing[id + "_api_key"] && existing[id + "_base_url"] !== baseUrl) {
+        return { success: false, error: "Re-enter the API key for the changed base URL" }
+      }
+      changes.set(id + "_label", label)
+      changes.set(id + "_format", format)
+      changes.set(id + "_model", model)
+      changes.set(id + "_base_url", baseUrl)
+      if (key) changes.set(id + "_api_key", key)
+    }
+    const removed = (existing.llm_providers || "").split(",").filter((id) => isCustomProvider(id) && !order.includes(id))
+    const obsolete = removed.flatMap((id) => ["_label", "_format", "_model", "_base_url", "_api_key"].map((suffix) => id + suffix))
+    await prisma.$transaction([
+      prisma.setting.deleteMany({ where: { userId: user.id, code: { in: obsolete } } }),
+      ...Array.from(changes, ([code, value]) => prisma.setting.upsert({
+        where: { userId_code: { code, userId: user.id } }, update: { value }, create: { userId: user.id, code, name: code, value },
+      })),
+    ])
+  } else {
+    for (const [key, value] of changes) await updateSettings(user.id, key, value)
+  }
   revalidatePath("/settings")
   return { success: true }
 }

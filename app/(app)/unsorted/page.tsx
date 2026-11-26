@@ -12,7 +12,7 @@ import { getCurrencies } from "@/models/currencies"
 import { getFields } from "@/models/fields"
 import { getUnsortedFiles } from "@/models/files"
 import { getProjects } from "@/models/projects"
-import { getSettings } from "@/models/settings"
+import { getLLMSettings, getSettings } from "@/models/settings"
 import { FileText, PartyPopper, Settings, Upload } from "lucide-react"
 import { Metadata } from "next"
 import Link from "next/link"
@@ -30,6 +30,10 @@ export default async function UnsortedPage() {
   const currencies = await getCurrencies(user.id)
   const fields = await getFields(user.id)
   const settings = await getSettings(user.id)
+  const formSettings = {
+    default_type: settings.default_type, default_currency: settings.default_currency,
+    default_category: settings.default_category, default_project: settings.default_project,
+  }
 
   return (
     <>
@@ -42,7 +46,7 @@ export default async function UnsortedPage() {
         !settings.openai_api_key &&
         !settings.google_api_key &&
         !settings.mistral_api_key &&
-        !settings.openai_compatible_base_url && (
+        !settings.openai_compatible_base_url && !getLLMSettings(settings).providers.some((p) => p.custom && p.baseUrl && p.model) && (
           <Alert>
             <Settings className="h-4 w-4 mt-2" />
             <div className="flex flex-row justify-between pt-2">
@@ -79,7 +83,7 @@ export default async function UnsortedPage() {
                 projects={projects}
                 currencies={currencies}
                 fields={fields}
-                settings={settings}
+                settings={formSettings}
               />
             </div>
           </Card>

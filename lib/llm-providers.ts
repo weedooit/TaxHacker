@@ -77,3 +77,16 @@ export const PROVIDERS: ProviderMeta[] = [
     logo: "/logo/openai.svg",
   },
 ]
+
+export function isCustomProvider(id: string) {
+  return /^custom_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)
+}
+
+export function providerMeta(id: string): ProviderMeta | undefined {
+  if (!isCustomProvider(id)) return PROVIDERS.find((provider) => provider.key === id)
+  return {
+    ...PROVIDERS.find((provider) => provider.key === "openai_compatible")!,
+    key: id, label: "Custom provider", apiKeyName: id + "_api_key",
+    modelName: id + "_model", baseUrlName: id + "_base_url", defaultBaseUrl: "",
+  }
+}

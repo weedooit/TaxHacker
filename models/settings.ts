@@ -1,17 +1,27 @@
 import { prisma } from "@/lib/db"
-import { PROVIDERS } from "@/lib/llm-providers"
+import { isCustomProvider, providerMeta, PROVIDERS } from "@/lib/llm-providers"
 import { cache } from "react"
-import { LLMProvider } from "@/ai/providers/llmProvider"
+import type { LLMProvider, LLMSettings } from "@/ai/providers/llmProvider"
 
 export type SettingsMap = Record<string, string>
 
 /**
  * Helper to extract LLM provider settings from SettingsMap.
  */
-export function getLLMSettings(settings: SettingsMap) {
-  const priorities = (settings.llm_providers || "openai,google,mistral,openai_compatible").split(",").map(p => p.trim()).filter(Boolean)
+export function getLLMSettings(settings: SettingsMap): LLMSettings {
+  const priorities = (settings.llm_providers ?? "openai,google,mistral,openai_compatible").split(",").map(p => p.trim()).filter(Boolean)
 
   const providers = priorities.map((provider) => {
+    if (isCustomProvider(provider)) {
+      const meta = providerMeta(provider)!
+      const format = settings[provider + "_format"]
+      if (format !== "chat" && format !== "ocr") return null
+      return {
+        provider: (format === "ocr" ? "multipart_ocr" : "openai_compatible") as LLMProvider,
+        apiKey: settings[meta.apiKeyName] || "", model: settings[meta.modelName] || "",
+        baseUrl: settings[meta.baseUrlName!] || "", custom: true,
+      }
+    }
     if (provider === "openai") {
       return {
         provider: provider as LLMProvider,
@@ -50,9 +60,15 @@ export function getLLMSettings(settings: SettingsMap) {
   }
 }
 
-export const getSettings = cache(async (userId: string): Promise<SettingsMap> => {
+export const getSettings = cache(async (userId: string, includeCustomKeys = false): Promise<SettingsMap> => {
   const settings = await prisma.setting.findMany({
-    where: { userId },
+    where: {
+      userId,
+      NOT: [
+        { code: { startsWith: "invoice_model_" } },
+        ...(includeCustomKeys ? [] : [{ code: { startsWith: "custom_", endsWith: "_api_key" } }]),
+      ],
+    },
   })
 
   return settings.reduce((acc, setting) => {

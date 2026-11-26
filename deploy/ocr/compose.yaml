@@ -1,0 +1,8 @@
+services:
+  image:
+    profiles: [build]
+    platform: linux/amd64
+    image: ghcr.io/weedooit/taxhacker-ocr:${OCR_IMAGE_TAG:-recette}
+    build:
+      context: ../..
+      dockerfile: deploy/ocr/Dockerfile
