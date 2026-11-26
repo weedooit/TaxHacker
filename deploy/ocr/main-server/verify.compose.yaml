@@ -1,0 +1,57 @@
+services:
+  verify:
+    image: node:22.23.4-alpine@sha256:0e1754758c2df4cfa3e68d59e2e1b7374bb7fd9ea6328eaaacf15cc934af8202
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 96m
+    pids_limit: 32
+    volumes:
+      - type: bind
+        source: ../code
+        target: /input
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./verified
+        target: /output
+        bind: {create_host_path: true}
+    entrypoint: [node, -e]
+    command:
+      - |
+        const fs = require("node:fs");
+        const path = require("node:path");
+        const { randomUUID } = require("node:crypto");
+        const [repo, output] = process.argv.slice(1);
+
+        function readPin(project, service) {
+          const file = path.join(repo, "deploy/ocr/main-server", project + ".compose.yaml");
+          const flags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
+          const fd = fs.openSync(file, flags);
+          try {
+            const stat = fs.fstatSync(fd);
+            if (!stat.isFile() || stat.size > 1024) throw Error("Invalid pin file for " + project);
+            const source = fs.readFileSync(fd, "utf8").replaceAll("\r\n", "\n");
+            const prefix = "ghcr.io/weedooit/" + project + "-ocr@sha256:";
+            const fields = source.trimEnd().split("\n");
+            const start = "    image: " + prefix;
+            if (fields.length !== 3 || fields[0] !== "services:" ||
+                fields[1] !== "  " + service + ":" || !fields[2].startsWith(start)) {
+              throw Error("Expected one image pin for " + project);
+            }
+            const digest = fields[2].slice(start.length);
+            if (!/^[0-9a-f]{64}$/.test(digest)) throw Error("Invalid SHA-256 for " + project);
+            return { image: prefix + digest };
+          } finally {
+            fs.closeSync(fd);
+          }
+        }
+
+        const services = {router: readPin("9router", "router"), app: readPin("taxhacker", "app")};
+        const tmp = path.join(output, randomUUID() + ".tmp");
+        fs.writeFileSync(tmp, JSON.stringify({services}) + "\n", {flag: "wx", mode: 0o600});
+        fs.renameSync(tmp, path.join(output, "images.json"));
+        for (const [service, pin] of Object.entries(services)) console.log(service, pin.image);
+      - /input
+      - /output
