@@ -10,3 +10,9 @@ Each Compose override pins one existing service to a published linux/amd64 image
 The release branch is `codex/deploiement-ocr-par-digest`. A push records the release. For this release, compare the two image references at the published commit with the existing Dokploy service settings. Trigger the normal 9Router deployment on the main server, verify the gateway, then deploy TaxHacker. The target commands use `up -d --no-build --no-deps` for `router` and `app` respectively. Keep VPS2 stopped.
 
 Verify the running image references, then use **Unsorted → Analyze with AI** on MAS. Compare the displayed VAT, total and raw page JSON to the reference invoice and verify the new successful page in 9Router Usage.
+
+## Acceptance on 26 November 2026
+
+Dokploy deployed both image references from release `60864ba` on the main server. The running containers matched both digests. The existing data volumes stayed attached, VPS2 TaxHacker stayed stopped, and the delivery triggered no VPS1 build.
+
+A single click on **Analyze with AI** filled both invoice amounts at three-decimal precision. Both fields and the raw response survived a page reload. The SHA-256 of the displayed OCRia JSON matched the stored page, and 9Router Usage recorded one additional successful page.
