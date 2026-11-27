@@ -1,4 +1,5 @@
-import { Field, Transaction } from "@/prisma/client"
+import { Field } from "@/prisma/client"
+import type { Transaction } from "@/types/transaction"
 
 export function calcTotalPerCurrency(transactions: Transaction[]): Record<string, number> {
   return transactions.reduce(

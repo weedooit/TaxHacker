@@ -1,3 +1,4 @@
+import { ledgerCents } from "@/lib/money"
 import { z } from "zod"
 
 export const transactionFormSchema = z
@@ -6,31 +7,9 @@ export const transactionFormSchema = z
     merchant: z.string().max(128).optional(),
     description: z.string().max(256).optional(),
     type: z.string().optional(),
-    total: z
-      .string()
-      .optional()
-      .transform((val) => {
-        if (!val || val.trim() === '') return null
-        const num = parseFloat(val)
-        if (isNaN(num)) {
-          throw new z.ZodError([{ message: "Invalid total", path: ["total"], code: z.ZodIssueCode.custom }])
-        }
-        return Math.round(num * 100) // convert to cents
-      }),
+    total: z.string().optional(),
     currencyCode: z.string().max(5).optional(),
-    convertedTotal: z
-      .string()
-      .optional()
-      .transform((val) => {
-        if (!val || val.trim() === '') return null
-        const num = parseFloat(val)
-        if (isNaN(num)) {
-          throw new z.ZodError([
-            { message: "Invalid coverted total", path: ["convertedTotal"], code: z.ZodIssueCode.custom },
-          ])
-        }
-        return Math.round(num * 100) // convert to cents
-      }),
+    convertedTotal: z.string().optional(),
     convertedCurrencyCode: z.string().max(5).optional(),
     categoryCode: z.string().optional(),
     projectCode: z.string().optional(),
@@ -60,3 +39,13 @@ export const transactionFormSchema = z
       }),
   })
   .catchall(z.string())
+  .transform((row, ctx) => {
+    const total = ledgerCents(row.total, row.currencyCode)
+    const convertedTotal = ledgerCents(row.convertedTotal, row.convertedCurrencyCode)
+    for (const [field, value] of Object.entries({ total, convertedTotal })) {
+      if (value === undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: "Invalid amount or precision" })
+      }
+    }
+    return { ...row, total, convertedTotal }
+  })

@@ -57,7 +57,8 @@ export async function GET(request: Request) {
 
           const exportFieldSettings = EXPORT_AND_IMPORT_FIELD_MAP[field.code]
           if (exportFieldSettings && exportFieldSettings.export) {
-            row[field.code] = await exportFieldSettings.export(user.id, value)
+            const currency = field.code === "convertedTotal" ? transaction.convertedCurrencyCode : transaction.currencyCode
+            row[field.code] = await exportFieldSettings.export(user.id, value, currency)
           } else {
             row[field.code] = value
           }

@@ -1,4 +1,4 @@
-import { Transaction } from "@/prisma/client"
+import type { Transaction } from "@/types/transaction"
 
 export type ActionState<T> = {
   success: boolean

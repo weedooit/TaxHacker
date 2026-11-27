@@ -1,3 +1,4 @@
+import { currencyDigits, currencyStep } from "@/lib/money"
 import { FormError } from "@/components/forms/error"
 import { formatCurrency } from "@/lib/utils"
 import { format, startOfDay } from "date-fns"
@@ -32,6 +33,7 @@ export const CurrencyConverterTool = ({
   date?: Date | undefined
   onChange?: (value: number) => void
 }) => {
+  const scale = 10 ** currencyDigits(targetCurrencyCode)
   const normalizedDate = startOfDay(date || new Date(Date.now() - 24 * 60 * 60 * 1000))
   const normalizedDateString = format(normalizedDate, "yyyy-MM-dd")
   const [exchangeRate, setExchangeRate] = useState(0)
@@ -46,7 +48,7 @@ export const CurrencyConverterTool = ({
 
       const rate = await getCurrencyRate(originalCurrencyCode, targetCurrencyCode, normalizedDate)
       setExchangeRate(rate)
-      setConvertedTotal(Math.round(originalTotal * rate * 100) / 100)
+      setConvertedTotal(Math.round(originalTotal * rate * scale) / scale)
     } catch (error) {
       console.error("Error fetching currency rates:", error)
       setExchangeRate(0)
@@ -89,12 +91,12 @@ export const CurrencyConverterTool = ({
             <div>{formatCurrency(originalTotal * 100 * exchangeRate, targetCurrencyCode).slice(0, 1)}</div>
             <input
               type="number"
-              step="0.01"
+              step={currencyStep(targetCurrencyCode)}
               name="convertedTotal"
               value={convertedTotal}
               onChange={(e) => {
                 const newValue = parseFloat(e.target.value || "0")
-                !isNaN(newValue) && setConvertedTotal(Math.round(newValue * 100) / 100)
+                !isNaN(newValue) && setConvertedTotal(Math.round(newValue * scale) / scale)
               }}
               className="w-32 rounded-md border border-input px-2 py-1"
             />

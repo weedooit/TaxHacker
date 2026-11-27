@@ -1,5 +1,7 @@
 "use client"
 
+import { currencyDigits, currencyStep } from "@/lib/money"
+
 import { deleteTransactionAction, saveTransactionAction } from "@/app/(app)/transactions/actions"
 import { ItemsDetectTool } from "@/components/agents/items-detect"
 import ToolWindow from "@/components/agents/tool-window"
@@ -11,7 +13,8 @@ import { FormSelectType } from "@/components/forms/select-type"
 import { FormInput, FormTextarea } from "@/components/forms/simple"
 import { Button } from "@/components/ui/button"
 import { TransactionData } from "@/models/transactions"
-import { Category, Currency, Field, Project, Transaction } from "@/prisma/client"
+import { Category, Currency, Field, Project } from "@/prisma/client"
+import type { Transaction } from "@/types/transaction"
 import { format } from "date-fns"
 import { Loader2, Save, Trash2 } from "lucide-react"
 import { useRouter } from "next/navigation"
@@ -114,9 +117,9 @@ export default function TransactionEditForm({
         <FormInput
           title={fieldMap.total.name}
           type="number"
-          step="0.01"
+          step={currencyStep(formData.currencyCode)}
           name="total"
-          defaultValue={formData.total.toFixed(2)}
+          defaultValue={formData.total.toFixed(currencyDigits(formData.currencyCode))}
           className="w-32"
           isRequired={fieldMap.total.isRequired}
         />
@@ -154,18 +157,22 @@ export default function TransactionEditForm({
               <FormInput
                 title={`Total converted to ${formData.convertedCurrencyCode || "UNKNOWN CURRENCY"}`}
                 type="number"
-                step="0.01"
+                step={currencyStep(formData.convertedCurrencyCode || settings.default_currency)}
                 name="convertedTotal"
-                defaultValue={formData.convertedTotal.toFixed(2)}
+                defaultValue={formData.convertedTotal.toFixed(currencyDigits(formData.convertedCurrencyCode || settings.default_currency))}
                 isRequired={fieldMap.convertedTotal.isRequired}
                 className="max-w-36"
               />
+            )}
+            {formData.convertedCurrencyCode === settings.default_currency && (
+              <input type="hidden" name="convertedCurrencyCode" value={formData.convertedCurrencyCode} />
             )}
             {(!formData.convertedCurrencyCode || formData.convertedCurrencyCode !== settings.default_currency) && (
               <FormSelectCurrency
                 title="Convert to"
                 name="convertedCurrencyCode"
-                defaultValue={formData.convertedCurrencyCode || settings.default_currency}
+                value={formData.convertedCurrencyCode || settings.default_currency}
+                onValueChange={(value) => setFormData({ ...formData, convertedCurrencyCode: value })}
                 currencies={currencies}
                 isRequired={fieldMap.convertedCurrencyCode.isRequired}
               />

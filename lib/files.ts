@@ -1,4 +1,5 @@
-import { File, Transaction, User } from "@/prisma/client"
+import { File, User } from "@/prisma/client"
+import type { Transaction } from "@/types/transaction"
 import { access, constants, readdir, stat } from "fs/promises"
 import path from "path"
 import config from "./config"

@@ -131,6 +131,34 @@ const fieldCodes: Record<AmountKind, [string, string?]> = {
   fodec: ["fodec_imprime"],
 }
 
+function invoiceMerchant(lines: string[]) {
+  const suppliers = lines.flatMap(
+    (s) => s.match(/^(?:fournisseur|[ée]metteur|supplier|seller)\s*:\s*(.+)$/i)?.slice(1) ?? []
+  )
+  const signatures = lines.flatMap((s) => s.match(/^(.{2,80}?)\s+vous\s+remercie\b/i)?.slice(1) ?? [])
+  if (suppliers.length || signatures.length) return unique(suppliers.length ? suppliers : signatures)
+
+  // An unlabelled company name needs independent evidence in its own letterhead
+  // and a matching signature after the invoice title. A buyer block alone is insufficient.
+  const first = lines.findIndex(Boolean)
+  const name = lines[first]
+  if (!name || !/^[\p{L}][\p{L}\p{N} .&'’()-]{2,79}$/u.test(name)) return
+  const title = lines.findIndex((line) => invoiceHeader(line))
+  if (title <= first || !lines.slice(title + 1).includes(name)) return
+  const header = lines.slice(first + 1, title)
+  const nextBlock = header.findIndex((line) => !line || /^(?:client|customer|bill to|ship to|acheteur|destinataire)\b/i.test(line))
+  const contacts = header.slice(0, nextBlock === -1 ? header.length : nextBlock).join(" ")
+  const key = (s: string) => fold(s).replace(/[^a-z0-9]/g, "")
+  const company = key(name)
+  if (company.length < 3) return
+  for (const [, host] of contacts.matchAll(/(?:@|https?:\/\/|\bwww\.)([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi)) {
+    const labels = host.toLowerCase().replace(/^www\./, "").split(".")
+    // Match the registered organization, including domains such as example.com.tn.
+    const suffixSize = labels.length >= 3 && /^(co|com|net|org)$/.test(labels.at(-2)!) && labels.at(-1)!.length === 2 ? 2 : 1
+    if (key(labels[labels.length - suffixSize - 1]) === company) return name
+  }
+}
+
 export function fieldsFromTranscription(text: string, schema?: Record<string, unknown>) {
   const fields: Record<string, string> = {}
   const allowed = schema?.properties
@@ -153,11 +181,7 @@ export function fieldsFromTranscription(text: string, schema?: Record<string, un
     .map(issueDate)
     .filter((d) => d !== undefined)
   set("issuedAt", unique(dates))
-  const suppliers = lines.flatMap(
-    (s) => s.match(/^(?:fournisseur|[ée]metteur|supplier|seller)\s*:\s*(.+)$/i)?.slice(1) ?? []
-  )
-  const signatures = lines.flatMap((s) => s.match(/^(.{2,80}?)\s+vous\s+remercie\b/i)?.slice(1) ?? [])
-  set("merchant", unique(suppliers.length ? suppliers : signatures))
+  set("merchant", invoiceMerchant(lines))
 
   const allAmounts = lines.map(amountLine).filter((a) => a !== undefined)
   const summaryStart = allAmounts.findIndex((a) => a.kind !== "gross")
@@ -222,7 +246,9 @@ export function invoiceFieldsFromModelText(text: string, schema?: Record<string,
   if (!allowed || typeof allowed !== "object") return parsed
   const structured = Object.fromEntries(Object.entries(parsed).filter(([key]) => Object.hasOwn(allowed, key)))
   if (typeof structured.text === "string" && structured.text.trim()) {
-    return { ...structured, ...fieldsFromTranscription(structured.text, schema) }
+    const extracted = fieldsFromTranscription(structured.text, schema)
+    if (typeof structured.merchant === "string" && structured.merchant.trim()) delete extracted.merchant
+    return { ...structured, ...extracted }
   }
   if (Object.keys(structured).length) return structured
   // Some vision models return a dictionary of printed labels instead of the requested field codes.

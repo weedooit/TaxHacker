@@ -180,3 +180,24 @@ it("uses consistent amount columns when the currency wording is missing, without
   expect(fieldsFromTranscription(raw + "\nService B 12.000 0.125", schema).total).toBeUndefined()
   expect(fieldsFromTranscription(raw, schema).currencyCode).toBeUndefined()
 })
+
+describe("unlabelled issuer letterheads", () => {
+  const extract = (text: string) => fieldsFromTranscription(text, schema).merchant
+  const invoice = "Invoice 0084\nCustomer: Blue Logistics\nVAT 1.234 TND\nNorth Air"
+  it("corroborates the first company using its own contact and a later signature", () => {
+    expect(extract("North Air\ninfo@north-air.com.tn\n\n" + invoice)).toBe("North Air")
+  })
+  it("retains the supplier returned in the configured JSON field", () => {
+    const text = "North Air\nhttps://north-air.example\n" + invoice
+    const model = JSON.stringify({ merchant: "North Air Services", text })
+    expect(invoiceFieldsFromModelText(model, schema).merchant).toBe("North Air Services")
+  })
+  it("does not promote a customer or an uncorroborated or ambiguous header", () => {
+    for (const text of [
+      "North Air\ninfo@unrelated.example\n\n" + invoice,
+      "North Air\nCustomer: Blue Logistics\ninfo@north-air.example\n" + invoice,
+      "North Air\ninfo@north-air.example\nInvoice 0084\nBlue Logistics",
+      "Supplier: North Air\nSupplier: Blue Logistics\n" + invoice,
+    ]) expect(extract(text)).toBeUndefined()
+  })
+})

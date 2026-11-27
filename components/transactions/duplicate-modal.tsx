@@ -1,10 +1,11 @@
+import { displayLedgerAmount } from "@/lib/money"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react"
 import { format } from "date-fns"
 import { ActionState } from "@/lib/actions"
-import { Transaction } from "@/prisma/client"
+import type { Transaction } from "@/types/transaction"
 
 interface DuplicateModalProps {
   isOpen: boolean
@@ -68,7 +69,7 @@ export function DuplicateModal({
               <div className="flex justify-between border-b pb-1">
                 <span className="text-muted-foreground">Amount</span>
                 <span className="font-bold text-base">
-                  {(Number(existingData.total || 0) / 100).toFixed(2)} {existingData.currencyCode}
+                  {displayLedgerAmount(Number(existingData.total || 0), existingData.currencyCode)} {existingData.currencyCode}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -102,7 +103,7 @@ export function DuplicateModal({
               <div className="flex justify-between border-b pb-1">
                 <span className="text-muted-foreground">Amount</span>
                 <span className="font-bold text-base">
-                  {(Number(newData.total || 0) / 100).toFixed(2)} {(newData.currencyCode as string) || ""}
+                  {displayLedgerAmount(Number(newData.total || 0), newData.currencyCode)} {(newData.currencyCode as string) || ""}
                 </span>
               </div>
               <div className="flex justify-between">

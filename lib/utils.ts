@@ -3,6 +3,8 @@ import slugify from "slugify"
 import { twMerge } from "tailwind-merge"
 import { violet, tomato, red, crimson, pink, plum, purple, indigo, blue, sky, cyan, teal, mint, grass, lime, yellow, amber, orange, brown } from "@radix-ui/colors"
 
+import { currencyDigits, displayLedgerAmount } from "./money"
+
 const LOCALE = "en-US"
 
 export function cn(...inputs: ClassValue[]) {
@@ -14,13 +16,13 @@ export function formatCurrency(total: number, currency: string) {
     return new Intl.NumberFormat(LOCALE, {
       style: "currency",
       currency: currency,
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: currencyDigits(currency),
+      maximumFractionDigits: currencyDigits(currency),
       useGrouping: true,
     }).format(total / 100)
   } catch (error) {
     // can happen with custom currencies and crypto
-    return `${currency} ${total / 100}`
+    return `${currency} ${currencyDigits(currency) === 3 ? displayLedgerAmount(total, currency) : total / 100}`
   }
 }
 

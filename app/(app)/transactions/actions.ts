@@ -22,7 +22,7 @@ import {
   findDuplicateTransaction,
 } from "@/models/transactions"
 import { updateUser } from "@/models/users"
-import { Transaction } from "@/prisma/client"
+import type { Transaction } from "@/types/transaction"
 import { randomUUID } from "crypto"
 import { mkdir, writeFile } from "fs/promises"
 import { revalidatePath } from "next/cache"

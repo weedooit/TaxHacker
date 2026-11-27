@@ -4,7 +4,7 @@ import { ActionState } from "@/lib/actions"
 import { getCurrentUser } from "@/lib/auth"
 import { EXPORT_AND_IMPORT_FIELD_MAP } from "@/models/export_and_import"
 import { createTransaction, findDuplicateTransaction } from "@/models/transactions"
-import { Transaction } from "@/prisma/client"
+import type { Transaction } from "@/types/transaction"
 import { parse } from "@fast-csv/parse"
 import { revalidatePath } from "next/cache"
 
@@ -61,7 +61,8 @@ export async function saveTransactionsAction(
       for (const [fieldCode, value] of Object.entries(row)) {
         const fieldDef = EXPORT_AND_IMPORT_FIELD_MAP[fieldCode]
         if (fieldDef?.import) {
-          transactionData[fieldCode] = await fieldDef.import(user.id, value as string)
+          const currency = fieldCode === "convertedTotal" ? row.convertedCurrencyCode : row.currencyCode
+          transactionData[fieldCode] = await fieldDef.import(user.id, value as string, typeof currency === "string" ? currency : undefined)
         } else {
           transactionData[fieldCode] = value as string
         }

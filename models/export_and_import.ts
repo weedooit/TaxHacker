@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db"
+import { displayLedgerAmount, ledgerCents } from "@/lib/money"
 import { codeFromName } from "@/lib/utils"
 import { formatDate } from "date-fns"
 import { createCategory, getCategoryByCode } from "./categories"
@@ -12,8 +13,19 @@ export type ExportFields = string[]
 export type ExportImportFieldSettings = {
   code: string
   type: string
-  export?: (userId: string, value: any) => Promise<any>
-  import?: (userId: string, value: any) => Promise<any>
+  export?: (userId: string, value: any, currency?: string | null) => Promise<any>
+  import?: (userId: string, value: any, currency?: string | null) => Promise<any>
+}
+
+const currencyAmountField = {
+  type: "number",
+  export: async (_userId: string, value: number | "", currency?: string | null) =>
+    value === "" ? "" : currency?.toUpperCase() === "TND" ? displayLedgerAmount(value, currency) : value / 100,
+  import: async (_userId: string, value: string, currency?: string | null) => {
+    const cents = ledgerCents(value, currency)
+    if (cents === undefined) throw new Error("Invalid amount or precision")
+    return cents
+  },
 }
 
 export const EXPORT_AND_IMPORT_FIELD_MAP: Record<string, ExportImportFieldSettings> = {
@@ -29,35 +41,12 @@ export const EXPORT_AND_IMPORT_FIELD_MAP: Record<string, ExportImportFieldSettin
     code: "merchant",
     type: "string",
   },
-  total: {
-    code: "total",
-    type: "number",
-    export: async function (userId: string, value: number) {
-      return value / 100
-    },
-    import: async function (userId: string, value: string) {
-      const num = parseFloat(value)
-      return isNaN(num) ? 0.0 : num * 100
-    },
-  },
+  total: { code: "total", ...currencyAmountField },
   currencyCode: {
     code: "currencyCode",
     type: "string",
   },
-  convertedTotal: {
-    code: "convertedTotal",
-    type: "number",
-    export: async function (userId: string, value: number | null) {
-      if (!value) {
-        return null
-      }
-      return value / 100
-    },
-    import: async function (userId: string, value: string) {
-      const num = parseFloat(value)
-      return isNaN(num) ? 0.0 : num * 100
-    },
-  },
+  convertedTotal: { code: "convertedTotal", ...currencyAmountField },
   convertedCurrencyCode: {
     code: "convertedCurrencyCode",
     type: "string",

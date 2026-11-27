@@ -1,5 +1,7 @@
 "use server"
 
+import { currencyDigits, ledgerCents } from "@/lib/money"
+
 import { getCurrentUser, isSubscriptionExpired } from "@/lib/auth"
 import {
   getTransactionFileUploadPath,
@@ -15,7 +17,8 @@ import {
   TransactionData,
   findDuplicateTransaction,
 } from "@/models/transactions"
-import { Transaction, User } from "@/prisma/client"
+import { User } from "@/prisma/client"
+import type { Transaction } from "@/types/transaction"
 import { renderToBuffer } from "@react-pdf/renderer"
 import { randomUUID } from "crypto"
 import { mkdir, writeFile } from "fs/promises"
@@ -73,11 +76,14 @@ export async function saveInvoiceAsTransactionAction(
     const fees = formData.additionalFees.reduce((sum, fee) => sum + fee.amount, 0)
     const totalAmount = (formData.taxIncluded ? subtotal : subtotal + taxes) + fees
 
+    const total = ledgerCents(totalAmount.toFixed(currencyDigits(formData.currency)), formData.currency)
+    if (total == null) return { success: false, error: "Invalid invoice total" }
+
     // Create transaction
     const rawTransactionData: TransactionData = {
       name: `Invoice #${formData.invoiceNumber || "unknown"}`,
       merchant: `${formData.billTo.split("\n")[0]}`,
-      total: totalAmount * 100,
+      total,
       currencyCode: formData.currency,
       issuedAt: new Date(formData.date),
       categoryCode: null,

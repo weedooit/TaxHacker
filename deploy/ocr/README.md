@@ -1,6 +1,6 @@
 # OCR recipe image
 
-The Custom provider form in Settings → LLM settings saves one key per provider. Drag a provider to set analysis priority. OCR providers post full page images to the configured gateway. Analyze with AI retains the untouched JSON per page and the raw text, and associates identified VAT and total values with the analysis fields. The amounts are decimal strings in the file analysis. The transaction ledger in this revision uses integer cents.
+The Custom provider form in Settings → LLM settings saves one key per provider. Drag a provider to set analysis priority. OCR providers post full page images to the configured gateway. Analyze with AI retains the untouched JSON per page and the raw text, and associates identified VAT and total values with the analysis fields. The amounts are decimal strings in the file analysis. The transaction ledger stores decimal cents to preserve TND amounts to the millime.
 
 The Dokploy GitHub connection watches `codex/taxhacker-ocr` and publishes `ghcr.io/weedooit/taxhacker-ocr:recette`. The build services on VPS1 share the existing disposable KVM worker and the remote buildx builder `weedoo-ocr-vps1`. Dokploy records the checked-out commit in Deployments. The build log identifies the published OCI index digest. Runtime deployments consume the resulting digest separately.
 

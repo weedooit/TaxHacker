@@ -19,9 +19,10 @@ import { ArrowDownToLine, Brain, Loader2, Trash2 } from "lucide-react"
 import { startTransition, useActionState, useMemo, useState } from "react"
 import { DuplicateModal } from "../transactions/duplicate-modal"
 import { ActionState } from "@/lib/actions"
-import { Transaction } from "@/prisma/client"
+import type { Transaction } from "@/types/transaction"
 import { deleteTransactionAction } from "@/app/(app)/transactions/actions"
 import type { AnalysisModelOption } from "@/lib/analysis-models"
+import { fieldsFromTranscription } from "@/ai/transcription-fields"
 import { savedModelReading } from "@/lib/model-reading"
 
 export default function AnalyzeForm({
@@ -99,6 +100,9 @@ export default function AnalyzeForm({
   )
   const [formData, setFormData] = useState(() => ({
     ...defaultFormState,
+    ...(fieldMap.merchant?.llm_prompt && !previousOutput.merchant && reading?.text
+      ? fieldsFromTranscription(reading.text, { properties: { merchant: {} } })
+      : {}),
     ...Object.fromEntries(Object.entries(previousOutput).filter(([, v]) => v !== null && v !== undefined && v !== "")),
   }))
 

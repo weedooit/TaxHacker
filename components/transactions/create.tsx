@@ -1,5 +1,7 @@
 "use client"
 
+import { currencyDigits, currencyStep } from "@/lib/money"
+
 import { createTransactionAction } from "@/app/(app)/transactions/actions"
 import { FormError } from "@/components/forms/error"
 import { FormSelectCategory } from "@/components/forms/select-category"
@@ -58,7 +60,7 @@ export default function TransactionCreateForm({
       <FormInput title="Description" name="description" defaultValue={formData.description} />
 
       <div className="flex flex-row gap-4">
-        <FormInput title="Total" type="number" step="0.01" name="total" defaultValue={formData.total.toFixed(2)} />
+        <FormInput title="Total" type="number" step={currencyStep(formData.currencyCode)} name="total" defaultValue={formData.total.toFixed(currencyDigits(formData.currencyCode))} />
 
         <FormSelectCurrency
           title="Currency"
@@ -76,12 +78,13 @@ export default function TransactionCreateForm({
 
       {formData.currencyCode !== settings.default_currency ? (
         <div className="flex flex-row gap-4">
+          <input type="hidden" name="convertedCurrencyCode" value={settings.default_currency} />
           <FormInput
             title={`Converted to ${settings.default_currency}`}
             type="number"
-            step="0.01"
+            step={currencyStep(formData.convertedCurrencyCode || settings.default_currency)}
             name="convertedTotal"
-            defaultValue={formData.convertedTotal.toFixed(2)}
+            defaultValue={formData.convertedTotal.toFixed(currencyDigits(formData.convertedCurrencyCode || settings.default_currency))}
           />
         </div>
       ) : (
