@@ -1,0 +1,217 @@
+import { classifyInvoiceAmount, decimal } from "./ocr-invoice-totals"
+
+const months = [
+  "janvier",
+  "fevrier",
+  "mars",
+  "avril",
+  "mai",
+  "juin",
+  "juillet",
+  "aout",
+  "septembre",
+  "octobre",
+  "novembre",
+  "decembre",
+]
+const fold = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+const unique = (values: string[]) => (new Set(values).size === 1 ? values[0] : undefined)
+const units = /\b(?:TND|DT|EUR|USD|GBP|CAD|AUD|CHF|MAD|DZD|AED|SAR|JPY|KWD|BHD)\b/g
+const normalizeUnit = (unit: string) => (unit === "DT" ? "TND" : unit)
+const threePlaces = ["TND", "KWD", "BHD"]
+
+// GLM can wrap the same printed labels in quotes, Markdown tables or a broken JSON object.
+// Read only complete scalar pairs on one line. Never repair or rewrite the saved response.
+function labelLine(line: string) {
+  const pair = line.match(/"([^"\\]+)"\s*:\s*"([^"\\]+)"\s*,?\s*$/)
+  if (pair) return pair[1].replace(/_/g, " ") + " " + pair[2]
+  return line
+    .trim()
+    .replace(/^\|\s*|\s*\|$/g, "")
+    .replace(/\s*\|\s*/g, " ")
+    .replace(/\*\*/g, "")
+}
+
+function invoiceHeader(line: string) {
+  // Require a digit in the first token after the document label. Never scan forward to a transport or customer reference.
+  const m = line.match(
+    /^(?:(?:facture(?:\s*\/\s*B\.?\s*L\.?)?|invoice|avoir)\b\s*(?:(?:n[°º]|no\.?|num[ée]ro|number|#)\s*)?|(?:n[°º]|num[ée]ro)\s*(?:de\s+)?facture\b\s*)[:#]?\s*([\p{L}\d][\p{L}\d./_-]*)(?=\s|$)(.*)$/iu
+  )
+  if (m && /\d/.test(m[1]) && !/^\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4}$/.test(m[1])) return { id: m[1], tail: m[2].trim() }
+}
+
+function issueDate(value: string) {
+  const m = fold(value).match(
+    /^(?:du|date de (?:la )?facture|invoice date|date)\s*:?\s*(\d{1,2})(?:\s+([a-z]+)\s+|\/(\d{1,2})\/)(\d{4})\b/
+  )
+  if (!m) return
+  const month = m[2] ? months.indexOf(m[2]) + 1 : Number(m[3])
+  const day = Number(m[1])
+  if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(Number(m[4]), month, 0)).getUTCDate()) return
+  return [m[4], String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-")
+}
+
+type AmountKind = "net" | "vat" | "stamp" | "gross" | "fodec"
+type Amount = { kind: AmountKind; printed: string; unit?: string; rank: number; rate?: string }
+
+function amountLine(line: string): Amount | undefined {
+  const m = line.match(
+    /^(.+?)[\s:=]+([+-]?(?:\d{1,3}(?:[ '\u00a0\u202f’]\d{3})+|\d+)(?:[.,]\d+)*)(?:\s+([A-Z]{2,3}))?$/
+  )
+  if (!m || (m[3] && m[3].match(units)?.[0] !== m[3])) return
+  const key = fold(m[1]).replace(/[\s.:_-]/g, "")
+  const value = { printed: m[2], unit: m[3] && normalizeUnit(m[3]), rank: 1 }
+  if (/^(?:totalht(?:axe)?|totalhorstaxes?|montantht|totalexcl(?:uding)?tax|subtotal)$/.test(key))
+    return { ...value, kind: "net" }
+  if (/^(?:(?:droitde)?timbre(?:fiscal)?|fiscaltimbre|stampduty|fiscalstamp)$/.test(key))
+    return { ...value, kind: "stamp" }
+  if (/^(?:total|montant)?fodec$/.test(key)) return { ...value, kind: "fodec" }
+  if (/^(?:montant)?netttc$/.test(key)) return { ...value, kind: "gross", rank: 1 }
+  const label = classifyInvoiceAmount(m[1])
+  if (label?.field === "vat") {
+    const rate = m[1].match(/\d+(?:[.,]\d+)?\s*%/)?.[0]
+    // A bare VAT label followed by a long digit string in the letterhead can be a registration number.
+    if (label.priority === 1 && !rate && !value.unit && /^\d{7,}$/.test(value.printed)) return
+    return { ...value, kind: "vat", rank: label.priority, rate }
+  }
+  if (label?.field === "total") {
+    // A standalone final Total after the tax summary includes fees added after a net TTC.
+    const rank = key === "total" ? 2 : label.priority >= 3 ? 4 : 1
+    return { ...value, kind: "gross", rank }
+  }
+}
+
+function invoiceCurrency(text: string, amounts: Amount[]) {
+  // Settlement accounts in the footer may use other currencies. Prefer the units printed beside the actual totals.
+  const billed = amounts.flatMap((a) => (a.unit ? [a.unit] : []))
+  if (billed.length) return unique(billed)
+  const explicit = Array.from(text.matchAll(units), (m) => normalizeUnit(m[0]))
+  if (explicit.length) return unique(explicit)
+  const words = fold(text)
+  if (
+    /\bdinars? tunisiens?\b/.test(words) ||
+    (/\bdinars?\b/.test(words) && /\bmillimes?\b/.test(words) && /\btunisi(?:e|a)\b/.test(words))
+  )
+    return "TND"
+}
+
+function freightRows(lines: string[]) {
+  const rows = []
+  for (const [i, line] of lines.entries()) {
+    if (!/^(?:LTA|AWB)\b.*\b(?:Poids|Weight)\b.*\bDate\b/i.test(line)) continue
+    for (let j = i + 1; j < lines.length; j++) {
+      const m = lines[j].match(/^(\d[\d-]*)\s+.+?\s+\d{1,2}\/\d{1,2}\/\d{4}\s+([-+\d.,\s]+)$/)
+      if (!m) break
+      rows.push({
+        reference: m[1],
+        designation: null,
+        quantite: null,
+        prix_unitaire_imprime: null,
+        montant_imprime: null,
+        prix_unitaire_ht: null,
+        montant_ht: null,
+        montants_imprimes: m[2].trim().split(/\s+/),
+        ligne_imprimee: lines[j],
+      })
+    }
+  }
+  return rows
+}
+
+const fieldCodes: Record<AmountKind, [string, string?]> = {
+  net: ["ht_imprime", "untaxed_amount"],
+  vat: ["tva_imprimee", "vat"],
+  gross: ["ttc_imprime", "total"],
+  stamp: ["timbre_imprime", "fiscal_timbre"],
+  fodec: ["fodec_imprime"],
+}
+
+export function fieldsFromTranscription(text: string, schema?: Record<string, unknown>) {
+  const fields: Record<string, string> = {}
+  const allowed = schema?.properties
+  if (!allowed || typeof allowed !== "object") return fields
+  const set = (key: string, value: string | undefined) => {
+    if (value !== undefined && Object.hasOwn(allowed, key)) fields[key] = value
+  }
+  const lines = text.split(/\r?\n/).map(labelLine)
+  const headers = lines.map(invoiceHeader).filter((h) => h !== undefined)
+  const id = unique(headers.map((h) => h.id))
+  if (!headers.length && !lines.some((s) => /^(?:facture|invoice|avoir)\b/i.test(s))) return fields
+  if (headers.length && !id) return fields
+
+  set("text", text)
+  set("numero_de_factur", id)
+  const dates = [
+    ...headers.map((h) => h.tail),
+    ...lines.filter((s) => /^(?:date de (?:la )?facture|invoice date|date\s*[:\d])/i.test(s)),
+  ]
+    .map(issueDate)
+    .filter((d) => d !== undefined)
+  set("issuedAt", unique(dates))
+  const suppliers = lines.flatMap(
+    (s) => s.match(/^(?:fournisseur|[ée]metteur|supplier|seller)\s*:\s*(.+)$/i)?.slice(1) ?? []
+  )
+  const signatures = lines.flatMap((s) => s.match(/^(.{2,80}?)\s+vous\s+remercie\b/i)?.slice(1) ?? [])
+  set("merchant", unique(suppliers.length ? suppliers : signatures))
+
+  const allAmounts = lines.map(amountLine).filter((a) => a !== undefined)
+  const summaryStart = allAmounts.findIndex((a) => a.kind !== "gross")
+  const amounts = allAmounts.filter(
+    (a, i) => a.kind !== "gross" || a.rank !== 2 || summaryStart === -1 || i > summaryStart
+  )
+  const currency = invoiceCurrency(lines.join("\n"), amounts)
+  set("currencyCode", currency)
+  const rates = [...new Set(amounts.flatMap((a) => (a.kind === "vat" && a.rate ? [a.rate] : [])))]
+  if (rates.length) {
+    set("taux_tva_imprime", rates.join(" | "))
+    if (rates.length === 1) set("vat_rate", rates[0].replace(/\s*%$/, "").replace(",", "."))
+  }
+
+  for (const kind of Object.keys(fieldCodes) as AmountKind[]) {
+    const matches = amounts.filter((a) => a.kind === kind)
+    const bestRank = Math.max(...matches.map((a) => a.rank))
+    const best = matches.filter((a) => a.rank === bestRank)
+    if (kind === "vat" && bestRank === 1 && rates.length > 1) continue
+    if (new Set(best.flatMap((a) => (a.unit ? [a.unit] : []))).size > 1) continue
+    const printed = unique(best.map((a) => a.printed))
+    if (printed === undefined) continue
+    const [printedCode, numericCode] = fieldCodes[kind]
+    set(printedCode, printed)
+    if (!numericCode) continue
+    const unit = best.find((a) => a.unit)?.unit ?? currency
+    if (/^[+-]?\d{1,3}[.,]\d{3}$/.test(printed) && !threePlaces.includes(unit ?? "")) continue
+    if (/^[+-]?\d{1,3}[ '\u00a0\u202f’]\d{3}$/.test(printed) && threePlaces.includes(unit ?? "")) continue
+    set(numericCode, decimal(printed, unit))
+  }
+  const rows = freightRows(lines)
+  if (rows.length) set("lignes_de_factur", JSON.stringify(rows))
+  return fields
+}
+
+export function invoiceFieldsFromModelText(text: string, schema?: Record<string, unknown>) {
+  let parsed
+  try {
+    parsed = JSON.parse(text.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, ""))
+  } catch {
+    return fieldsFromTranscription(text, schema)
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
+  const allowed = schema?.properties
+  if (!allowed || typeof allowed !== "object") return parsed
+  const structured = Object.fromEntries(Object.entries(parsed).filter(([key]) => Object.hasOwn(allowed, key)))
+  if (typeof structured.text === "string" && structured.text.trim()) {
+    return { ...structured, ...fieldsFromTranscription(structured.text, schema) }
+  }
+  if (Object.keys(structured).length) return structured
+  // Some vision models return a dictionary of printed labels instead of the requested field codes.
+  const labels = Object.entries(parsed).flatMap(([key, value]) =>
+    typeof value === "string" ? [key + " " + value] : []
+  )
+  const fields = fieldsFromTranscription(labels.join("\n"), schema)
+  if (Object.hasOwn(fields, "text")) fields.text = text
+  return fields
+}

@@ -1,9 +1,10 @@
+import { invoiceFieldsFromModelText } from "../transcription-fields"
 import type { InvoicePage } from "../attachments"
 import { readOcrPages } from "../ocr"
 import { ChatOpenAI } from "@langchain/openai"
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai"
 import { ChatMistralAI } from "@langchain/mistralai"
-import { BaseMessage, HumanMessage } from "@langchain/core/messages"
+import { BaseMessage, HumanMessage, SystemMessage } from "@langchain/core/messages"
 
 const MAX_CHAT_PAGES = 4
 
@@ -71,10 +72,16 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
     }
     const model: any = createChatClient(config)
 
-    let message_content: any = [{ type: "text", text: req.prompt }]
+    const messages: BaseMessage[] = []
+    const message_content: any[] = []
     const attachments = req.invoicePages
       ? await Promise.all(req.invoicePages.slice(0, MAX_CHAT_PAGES).map(load => load()))
       : req.attachments
+    if (config.provider === "openai_compatible" && config.custom && req.keepModelText && attachments?.length) {
+      messages.push(new SystemMessage(req.prompt))
+    } else {
+      message_content.push({ type: "text", text: req.prompt })
+    }
     if (attachments?.length) {
       const images = attachments.map((att) => ({
         type: "image_url",
@@ -84,7 +91,7 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
       }))
       message_content.push(...images)
     }
-    const messages: BaseMessage[] = [new HumanMessage({ content: message_content })]
+    messages.push(new HumanMessage({ content: message_content }))
 
     let response: any
     let modelText: string | undefined
@@ -92,13 +99,7 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
       const raw = await model.invoke(messages)
       const text = typeof raw.content === "string" ? raw.content : raw.content.map((c: any) => c.text || "").join("")
       if (config.custom && req.keepModelText) {
-        let output = {}
-        try {
-          const parsed = JSON.parse(text.replace(/```(?:json)?\s*/g, "").trim())
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) output = parsed
-        } catch {
-          // An OCR-only model can return a complete transcription as plain text.
-        }
+        const output = invoiceFieldsFromModelText(text, req.schema)
         return { output, modelText: text, modelId: config.model, provider: config.provider }
       }
       modelText = text

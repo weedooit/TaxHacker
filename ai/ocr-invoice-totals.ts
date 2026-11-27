@@ -15,7 +15,7 @@ const labels: [RegExp, Field, number][] = [
   [/^(?:total|amountdue|totaldue|المجموع|الاجمالي)$/, "total", 1],
 ]
 
-function classify(value: string): Label | undefined {
+export function classifyInvoiceAmount(value: string): Label | undefined {
   const key = value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f\u064b-\u065f]/g, "")
     .replace(/\d+(?:[.,]\d+)?\s*%/g, "").replace(/[\s.:()_–-]/g, "")
   for (const [pattern, field, priority] of labels) {
@@ -32,7 +32,7 @@ function digits(text: string) {
 }
 
 // Build a decimal string without using floating point or changing its scale.
-function decimal(text: string, documentCurrency?: string): string | undefined {
+export function decimal(text: string, documentCurrency?: string): string | undefined {
   const unit = text.match(currency)?.[0].toUpperCase() ?? documentCurrency
   let value = text.replace(currency, "").trim()
   if (/^\(.+\)$/.test(value)) value = "-" + value.slice(1, -1).trim()
@@ -58,14 +58,14 @@ function cell(block: OcrBlock, unit?: string): Cell {
   const text = digits(block.text).trim()
   const b = block.bbox
   const box = b?.length === 4 && b.every(Number.isFinite) && b[2] > b[0] && b[3] > b[1] ? b as Box : undefined
-  return { text, box, label: classify(text), amount: decimal(text, unit) }
+  return { text, box, label: classifyInvoiceAmount(text), amount: decimal(text, unit) }
 }
 
 function inline(text: string, unit?: string): Candidate | undefined {
   // Splitting at every digit would misread "VAT 19%" as an amount.
   const split = text.match(/^(.+?[\p{L}%):])\s*[:=|]?\s*((?:(?:TND|DT|EUR|USD|GBP|CAD|AUD|CHF|MAD|DZD|AED|SAR|JPY|KWD|BHD|[€$£¥])\s*)?[-+(]?\d[\d .,'’\u00a0\u202f]*(?:\s*(?:TND|DT|EUR|USD|GBP|CAD|AUD|CHF|MAD|DZD|AED|SAR|JPY|KWD|BHD|[€$£¥]))?\)?)$/iu)
   if (!split) return
-  const label = classify(split[1]), amount = decimal(split[2], unit)
+  const label = classifyInvoiceAmount(split[1]), amount = decimal(split[2], unit)
   if (label && amount !== undefined) return { ...label, amount }
 }
 
