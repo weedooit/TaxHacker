@@ -2,7 +2,8 @@ import "server-only"
 
 import { ActionState } from "@/lib/actions"
 import { updateFile } from "@/models/files"
-import { getLLMSettings, getSettings } from "@/models/settings"
+import { selectAnalysisProviders } from "@/lib/analysis-models"
+import { getSettings } from "@/models/settings"
 import { prisma } from "@/lib/db"
 import type { ModelReading } from "@/lib/model-reading"
 import type { InvoicePage } from "./attachments"
@@ -19,18 +20,19 @@ export async function analyzeTransaction(
   schema: Record<string, unknown>,
   invoicePages: InvoicePage[],
   fileId: string,
-  userId: string
+  userId: string,
+  selectedId?: string
 ): Promise<ActionState<AnalysisResult>> {
   const settings = await getSettings(userId, true)
-  const llmSettings = getLLMSettings(settings)
 
   try {
-    const response = await requestLLM(llmSettings, {
+    const providers = selectAnalysisProviders(settings, selectedId)
+    const response = await requestLLM({ providers }, {
       prompt,
       schema,
       invoicePages,
       keepModelText: true,
-    })
+    }, selectedId !== undefined)
 
     if (response.error) {
       throw new Error(response.error)
@@ -43,7 +45,7 @@ export async function analyzeTransaction(
       ? { model: response.modelId, text: response.modelText, pages: response.pages }
       : undefined
     if (reading) {
-      await saveModelReading(fileId, userId, reading, Object.keys(result).length ? result : undefined)
+      await saveModelReading(fileId, userId, reading, Object.keys(result).length ? result : undefined, selectedId !== undefined)
     } else {
       await updateFile(fileId, userId, { cachedParseResult: result })
     }
@@ -65,14 +67,15 @@ export async function analyzeTransaction(
   }
 }
 
-async function saveModelReading(id: string, userId: string, reading: ModelReading, fields?: Record<string, string>) {
+async function saveModelReading(id: string, userId: string, reading: ModelReading, fields?: Record<string, string>, replaceFields = false) {
   // Update the transcription and any extracted fields together, preserving unrelated upload metadata.
   await prisma.$executeRaw`
     UPDATE "files" SET metadata = CASE
       WHEN metadata IS NULL OR jsonb_typeof(metadata) IN ('null', 'object')
       THEN jsonb_set(COALESCE(NULLIF(metadata, 'null'::jsonb), '{}'::jsonb), '{modelReading}', ${JSON.stringify(reading)}::jsonb)
       ELSE jsonb_build_object('originalMetadata', metadata, 'modelReading', ${JSON.stringify(reading)}::jsonb) END,
-      cached_parse_result = CASE WHEN ${Boolean(reading.pages)} THEN
+      cached_parse_result = CASE WHEN ${replaceFields} THEN ${JSON.stringify(fields ?? {})}::jsonb
+      WHEN ${Boolean(reading.pages)} THEN
         (CASE WHEN jsonb_typeof(cached_parse_result) = 'object' THEN cached_parse_result ELSE '{}'::jsonb END)
         || ${JSON.stringify(fields ?? {})}::jsonb
       ELSE COALESCE(${fields ? JSON.stringify(fields) : null}::jsonb, cached_parse_result) END

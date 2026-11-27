@@ -21,6 +21,7 @@ import { DuplicateModal } from "../transactions/duplicate-modal"
 import { ActionState } from "@/lib/actions"
 import { Transaction } from "@/prisma/client"
 import { deleteTransactionAction } from "@/app/(app)/transactions/actions"
+import type { AnalysisModelOption } from "@/lib/analysis-models"
 import { savedModelReading } from "@/lib/model-reading"
 
 export default function AnalyzeForm({
@@ -30,6 +31,7 @@ export default function AnalyzeForm({
   currencies,
   fields,
   settings,
+  models,
 }: {
   file: File
   categories: Category[]
@@ -37,8 +39,10 @@ export default function AnalyzeForm({
   currencies: Currency[]
   fields: Field[]
   settings: Record<string, string>
+  models?: AnalysisModelOption[]
 }) {
   const { showNotification } = useNotification()
+  const [selectedId, setSelectedId] = useState("")
   const [reading, setReading] = useState(() => savedModelReading(file.metadata))
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [analyzeStep, setAnalyzeStep] = useState<string>("")
@@ -61,7 +65,7 @@ export default function AnalyzeForm({
   }, [fields])
 
   const extraFields = useMemo(() => fields.filter((field) => field.isExtra), [fields])
-  const initialFormState = useMemo(() => {
+  const defaultFormState = useMemo(() => {
     const baseState = {
       name: file.filename,
       merchant: "",
@@ -88,22 +92,15 @@ export default function AnalyzeForm({
       {} as Record<string, string>
     )
 
-    // Load cached results if they exist
-    const cachedResults = file.cachedParseResult
-      ? Object.fromEntries(
-          Object.entries(file.cachedParseResult as Record<string, string>).filter(
-            ([_, value]) => value !== null && value !== undefined && value !== ""
-          )
-        )
-      : {}
-
-    return {
-      ...baseState,
-      ...extraFieldsState,
-      ...cachedResults,
-    }
-  }, [file.filename, settings, extraFields, file.cachedParseResult])
-  const [formData, setFormData] = useState(initialFormState)
+    return { ...baseState, ...extraFieldsState }
+  }, [file.filename, settings, extraFields])
+  const [previousOutput, setPreviousOutput] = useState(() =>
+    (file.cachedParseResult ?? {}) as Record<string, unknown>
+  )
+  const [formData, setFormData] = useState(() => ({
+    ...defaultFormState,
+    ...Object.fromEntries(Object.entries(previousOutput).filter(([, v]) => v !== null && v !== undefined && v !== "")),
+  }))
 
   async function saveAsTransaction(formData: FormData) {
     setSaveError("")
@@ -168,7 +165,7 @@ export default function AnalyzeForm({
     setAnalyzeError("")
     try {
       setAnalyzeStep("Analyzing...")
-      const results = await analyzeFileAction(file.id)
+      const results = await analyzeFileAction(file.id, selectedId || undefined)
 
       if (!results.success) {
         setAnalyzeError(results.error ? results.error : "Something went wrong...")
@@ -179,7 +176,15 @@ export default function AnalyzeForm({
             ([_, value]) => value !== null && value !== undefined && value !== ""
           )
         )
-        setFormData((current) => ({ ...current, ...nonEmptyFields }))
+        setFormData((current) => {
+          if (!selectedId) return { ...current, ...nonEmptyFields }
+          const next: Record<string, unknown> = { ...current }
+          for (const [key, value] of Object.entries(previousOutput)) {
+            if (next[key] === value) next[key] = Reflect.get(defaultFormState, key) ?? ""
+          }
+          return { ...current, ...next, ...nonEmptyFields }
+        })
+        setPreviousOutput(selectedId ? nonEmptyFields : { ...previousOutput, ...nonEmptyFields })
       }
     } catch (error) {
       console.error("Analysis failed:", error)
@@ -198,7 +203,17 @@ export default function AnalyzeForm({
         </div>
       ) : (
         <div className="mb-4 flex flex-wrap items-end gap-2">
-          <Button className="min-h-11 flex-1 text-base" onClick={startAnalyze} disabled={isAnalyzing} data-analyze-button>
+          {models && models.length > 0 && (
+            <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm font-medium">
+              Analysis model
+              <select className="h-11 w-full rounded-md border bg-background px-2" value={selectedId}
+                onChange={event => setSelectedId(event.target.value)} disabled={isAnalyzing}>
+                <option value="">Automatic (priority order)</option>
+                {models.map(({ id, name, model }) => <option key={id} value={id}>{name} · {model}</option>)}
+              </select>
+            </label>
+          )}
+          <Button className="min-h-11 flex-1 text-base" onClick={startAnalyze} disabled={isAnalyzing || models?.length === 0} data-analyze-button>
             {isAnalyzing ? (
               <>
                 <Loader2 className="mr-1 h-4 w-4 animate-spin" />

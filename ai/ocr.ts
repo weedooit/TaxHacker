@@ -2,7 +2,7 @@ import { invoiceTotals, type OcrBlock } from "./ocr-invoice-totals"
 import type { InvoicePage } from "./attachments"
 import type { LLMConfig } from "./providers/llmProvider"
 
-export async function readOcrPages(config: LLMConfig, attachments: InvoicePage[]) {
+export async function readOcrPages(config: LLMConfig, attachments: InvoicePage[], signal?: AbortSignal) {
   if (!attachments.length) throw new Error("No page image is available for OCR")
   const texts: string[] = []
   const pages: string[] = []
@@ -18,7 +18,7 @@ export async function readOcrPages(config: LLMConfig, attachments: InvoicePage[]
       headers: { "X-OCR-Model": config.model, ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}) },
       body: form,
       redirect: "error",
-      signal: AbortSignal.timeout(120000),
+      signal: signal ?? AbortSignal.timeout(120000),
       cache: "no-store",
     })
     if (!response.ok) throw new Error(`OCR request failed (HTTP ${response.status}, page ${texts.length + 1})`)

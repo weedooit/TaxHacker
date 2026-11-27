@@ -1,7 +1,7 @@
 "use client"
 
 import { fieldsToJsonSchema } from "@/ai/schema"
-import { saveSettingsAction } from "@/app/(app)/settings/actions"
+import { saveSettingsAction, testModelConnection } from "@/app/(app)/settings/actions"
 import { FormError } from "@/components/forms/error"
 import { FormTextarea } from "@/components/forms/simple"
 import { Button } from "@/components/ui/button"
@@ -13,7 +13,7 @@ import { closestCenter, DndContext, PointerSensor, useSensor, useSensors } from 
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CircleCheckBig, Edit, GripVertical } from "lucide-react"
 import Link from "next/link"
-import { useActionState, useState } from "react"
+import { useActionState, useRef, useState } from "react"
 
 function getInitialProviderOrder(settings: Record<string, string>) {
   let order: string[] = []
@@ -198,10 +198,33 @@ function SortableProviderBlock({ id, settings, onRemove, providerKey, value, han
 
   const provider = providerMeta(providerKey)
   const custom = isCustomProvider(providerKey)
+  const [enabled, setEnabled] = useState(settings[id + "_enabled"] !== "false")
+  const [format, setFormat] = useState(settings[id + "_format"] || "chat")
+  const [checking, setChecking] = useState(false)
+  const [result, setResult] = useState<{ success: boolean; message: string } | null>(null)
+  const revision = useRef(0)
+  function resetTest() {
+    revision.current++
+    setResult(null)
+  }
+  async function test() {
+    const version = revision.current
+    setChecking(true)
+    setResult(null)
+    try {
+      const response = await testModelConnection(id, { ...value, format })
+      if (revision.current === version) setResult(response)
+    } catch {
+      if (revision.current === version) setResult({ success: false, message: "Could not complete the connection test." })
+    } finally {
+      setChecking(false)
+    }
+  }
   if (!provider) return null
   return (
     <div
       ref={setNodeRef}
+      onChange={resetTest}
       style={{
         transform: transform ? `translateY(${transform.y}px)` : undefined,
         transition,
@@ -229,7 +252,7 @@ function SortableProviderBlock({ id, settings, onRemove, providerKey, value, han
       </div>
       {custom && (
         <label className="text-sm">API format
-          <select name={id + "_format"} defaultValue={settings[id + "_format"] || "chat"}
+          <select name={id + "_format"} value={format} onChange={event => setFormat(event.target.value)}
             className="ml-2 rounded border px-2 py-1">
             <option value="chat">OpenAI-compatible chat</option>
             <option value="ocr">OCR (multipart /ocr)</option>
@@ -270,6 +293,19 @@ function SortableProviderBlock({ id, settings, onRemove, providerKey, value, han
           placeholder="Base URL (e.g. http://localhost:11434/v1)"
         />
       )}
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="inline-flex items-center gap-2 text-sm">
+          <input type="checkbox" role="switch" checked={enabled} onChange={event => setEnabled(event.target.checked)} />
+          Active
+        </label>
+        <input type="hidden" name={id + "_enabled"} value={String(enabled)} />
+        <Button type="button" size="sm" variant="outline" onClick={test} disabled={checking || !value.model.trim()}>
+          {checking ? "Testing…" : "Test connection"}
+        </Button>
+        <span role="status" className={result?.success ? "text-sm text-green-700 dark:text-green-400" : "text-sm text-muted-foreground"}>
+          {result?.message}
+        </span>
+      </div>
       {provider.apiDoc && (
         <small className="text-muted-foreground">
           Get your API key from{" "}

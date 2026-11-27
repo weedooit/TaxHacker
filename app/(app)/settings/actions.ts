@@ -18,6 +18,8 @@ import { createField, deleteField, updateField } from "@/models/fields"
 import { createProject, deleteProject, updateProject } from "@/models/projects"
 import { getSettings, SettingsMap, updateSettings } from "@/models/settings"
 import { prisma } from "@/lib/db"
+import { probeConnection } from "@/ai/providers/llmProvider"
+import { providerConfig, isConfigured, type ProviderDraft } from "@/lib/analysis-models"
 import { isCustomProvider, providerMeta } from "@/lib/llm-providers"
 import config from "@/lib/config"
 import { updateUser } from "@/models/users"
@@ -47,6 +49,10 @@ export async function saveSettingsAction(
       return { success: false, error: "Invalid provider order" }
     }
     const existing = await getSettings(user.id, true)
+    for (const id of order) {
+      const enabled = formData.get(id + "_enabled")
+      if (enabled === "true" || enabled === "false") changes.set(id + "_enabled", enabled)
+    }
     for (const id of order.filter(isCustomProvider)) {
       const field = (suffix: string) => String(formData.get(id + suffix) || "").trim()
       const label = field("_label"), model = field("_model"), baseUrl = field("_base_url")
@@ -67,7 +73,7 @@ export async function saveSettingsAction(
       if (key) changes.set(id + "_api_key", key)
     }
     const removed = (existing.llm_providers || "").split(",").filter((id) => isCustomProvider(id) && !order.includes(id))
-    const obsolete = removed.flatMap((id) => ["_label", "_format", "_model", "_base_url", "_api_key"].map((suffix) => id + suffix))
+    const obsolete = removed.flatMap((id) => ["_label", "_format", "_model", "_base_url", "_api_key", "_enabled"].map((suffix) => id + suffix))
     await prisma.$transaction([
       prisma.setting.deleteMany({ where: { userId: user.id, code: { in: obsolete } } }),
       ...Array.from(changes, ([code, value]) => prisma.setting.upsert({
@@ -77,8 +83,47 @@ export async function saveSettingsAction(
   } else {
     for (const [key, value] of changes) await updateSettings(user.id, key, value)
   }
+  if (changes.has("llm_providers")) revalidatePath("/unsorted")
   revalidatePath("/settings")
   return { success: true }
+}
+
+export async function testModelConnection(id: string, draft: ProviderDraft) {
+  const user = await getCurrentUser()
+  const meta = providerMeta(id)
+  if (!config.selfHosted.isEnabled || !meta) return { success: false, message: "Unknown provider." }
+  if (!draft || ![draft.model, draft.baseUrl, draft.format, draft.apiKey].every(v => typeof v === "string") ||
+      !draft.model.trim() || draft.model.length > 200 || !["ocr", "chat"].includes(draft.format)) {
+    return { success: false, message: "Enter a model and a valid API format." }
+  }
+  const saved = await getSettings(user.id, true)
+  const settings = { ...saved, [meta.modelName]: draft.model.trim(), [id + "_format"]: draft.format }
+  if (meta.baseUrlName) {
+    const baseUrl = draft.baseUrl.trim()
+    let url: URL
+    try { url = new URL(baseUrl) } catch { return { success: false, message: "Enter a valid base URL." } }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      return { success: false, message: "Enter a valid HTTP or HTTPS base URL." }
+    }
+    if (saved[meta.apiKeyName] && (!draft.apiKey || draft.apiKey === saved[meta.apiKeyName]) && baseUrl !== (saved[meta.baseUrlName] || meta.defaultBaseUrl)) {
+      return { success: false, message: "Enter the API key for the new base URL." }
+    }
+    settings[meta.baseUrlName] = baseUrl
+  }
+  settings[meta.apiKeyName] = draft.apiKey || (isCustomProvider(id) ? saved[meta.apiKeyName] || "" : "")
+  const model = providerConfig(settings, id)
+  if (!model || !isConfigured(model)) return { success: false, message: "Check the model, API key and endpoint." }
+  try {
+    await probeConnection(model)
+    return { success: true, message: "Connected" }
+  } catch (error) {
+    const status = typeof error === "object" && error && "status" in error ? Number(error.status) : NaN
+    const detail = error instanceof Error ? error.message : ""
+    const code = Number.isInteger(status) && status >= 400 && status < 600 ? status : detail.match(/HTTP (\d{3})/)?.[1]
+    if (code) return { success: false, message: `Connection failed (HTTP ${code}). Check the key and model access.` }
+    if (/timeout|timed out|abort/i.test(detail)) return { success: false, message: "Connection test timed out." }
+    return { success: false, message: "No valid response. Check the model, API format and endpoint." }
+  }
 }
 
 export async function saveProfileAction(

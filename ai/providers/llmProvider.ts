@@ -37,6 +37,30 @@ export interface LLMResponse {
   tokensUsed?: number
   provider: LLMProvider
   error?: string
+  status?: number
+}
+
+function createChatClient(config: LLMConfig, maxRetries?: number) {
+  const options = { model: config.model, apiKey: config.apiKey, temperature: 0, maxRetries }
+  switch (config.provider) {
+    case "openai": return new ChatOpenAI(options)
+    case "google": return new ChatGoogleGenerativeAI(options)
+    case "mistral": return new ChatMistralAI(options)
+    case "openai_compatible":
+      return new ChatOpenAI({ ...options, apiKey: config.apiKey || "not-needed", configuration: { baseURL: config.baseUrl?.trim() } })
+    default: throw new Error("Unsupported chat provider")
+  }
+}
+
+export async function probeConnection(config: LLMConfig) {
+  const signal = AbortSignal.timeout(45000)
+  if (config.provider === "multipart_ocr") {
+    const { default: sharp } = await import("sharp")
+    const image = await sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="64"><rect width="100%" height="100%" fill="white"/><text x="12" y="46" font-size="36">TEST</text></svg>')).png().toBuffer()
+    await readOcrPages(config, [async () => ({ filename: "test.png", contentType: "image/png", base64: image.toString("base64") })], signal)
+  } else {
+    await createChatClient(config, 0).invoke("Reply with OK.", { signal })
+  }
 }
 
 async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LLMResponse> {
@@ -45,42 +69,7 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
       const page = await readOcrPages(config, req.invoicePages ?? (req.attachments ?? []).map(att => async () => att))
       return { provider: config.provider, modelId: config.model, modelText: page.text, pages: page.pages, output: page.fields }
     }
-    const temperature = 0
-    let model: any
-    if (config.provider === "openai") {
-      model = new ChatOpenAI({
-        apiKey: config.apiKey,
-        model: config.model,
-        temperature: temperature,
-      })
-    } else if (config.provider === "google") {
-      model = new ChatGoogleGenerativeAI({
-        apiKey: config.apiKey,
-        model: config.model,
-        temperature: temperature,
-      })
-    } else if (config.provider === "mistral") {
-      model = new ChatMistralAI({
-        apiKey: config.apiKey,
-        model: config.model,
-        temperature: temperature,
-      })
-    } else if (config.provider === "openai_compatible") {
-      model = new ChatOpenAI({
-        apiKey: config.apiKey || "not-needed",
-        model: config.model,
-        temperature: temperature,
-        configuration: {
-          baseURL: config.baseUrl?.trim(),
-        },
-      })
-    } else {
-      return {
-        output: {},
-        provider: config.provider,
-        error: "Unknown provider",
-      }
-    }
+    const model: any = createChatClient(config)
 
     let message_content: any = [{ type: "text", text: req.prompt }]
     const attachments = req.invoicePages
@@ -137,11 +126,12 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
       output: {},
       provider: config.provider,
       error: error instanceof Error ? error.message : `${config.provider} request failed`,
+      status: Number(error?.status) || Number(error?.message?.match(/HTTP (\d{3})/)?.[1]) || undefined,
     }
   }
 }
 
-export async function requestLLM(settings: LLMSettings, req: LLMRequest): Promise<LLMResponse> {
+export async function requestLLM(settings: LLMSettings, req: LLMRequest, selectedOnly = false): Promise<LLMResponse> {
   for (const config of settings.providers) {
     if (!config.model) {
       console.info("Skipping provider:", config.provider, "(no model)")
@@ -157,9 +147,12 @@ export async function requestLLM(settings: LLMSettings, req: LLMRequest): Promis
 
     if (!response.error) {
       return response
-    } else {
-      console.error(response.error)
     }
+    if (selectedOnly) {
+      const status = response.status ? ` (HTTP ${response.status})` : ""
+      return { ...response, error: `The selected model ${config.model} failed${status}. Check its connection in LLM settings.` }
+    }
+    console.error(response.error)
   }
 
   return {

@@ -12,7 +12,8 @@ import { getCurrencies } from "@/models/currencies"
 import { getFields } from "@/models/fields"
 import { getUnsortedFiles } from "@/models/files"
 import { getProjects } from "@/models/projects"
-import { getLLMSettings, getSettings } from "@/models/settings"
+import { activeAnalysisModels } from "@/lib/analysis-models"
+import { getSettings } from "@/models/settings"
 import { FileText, PartyPopper, Settings, Upload } from "lucide-react"
 import { Metadata } from "next"
 import Link from "next/link"
@@ -30,6 +31,9 @@ export default async function UnsortedPage() {
   const currencies = await getCurrencies(user.id)
   const fields = await getFields(user.id)
   const settings = await getSettings(user.id)
+  const models = config.selfHosted.isEnabled
+    ? activeAnalysisModels(settings).map(({ id, name, config }) => ({ id, name, model: config.model }))
+    : undefined
   const formSettings = {
     default_type: settings.default_type, default_currency: settings.default_currency,
     default_category: settings.default_category, default_project: settings.default_project,
@@ -42,18 +46,14 @@ export default async function UnsortedPage() {
         {files.length > 1 && <AnalyzeAllButton />}
       </header>
 
-      {config.selfHosted.isEnabled &&
-        !settings.openai_api_key &&
-        !settings.google_api_key &&
-        !settings.mistral_api_key &&
-        !settings.openai_compatible_base_url && !getLLMSettings(settings).providers.some((p) => p.custom && p.baseUrl && p.model) && (
+      {models?.length === 0 && (
           <Alert>
             <Settings className="h-4 w-4 mt-2" />
             <div className="flex flex-row justify-between pt-2">
               <div className="flex flex-col">
-                <AlertTitle>LLM provider API Key is required for analyzing files</AlertTitle>
+                <AlertTitle>No active analysis models</AlertTitle>
                 <AlertDescription>
-                  Please set your LLM provider API key in the settings to use the analyze form.
+                  Configure and activate a model in LLM settings to analyze invoices.
                 </AlertDescription>
               </div>
               <Link href="/settings/llm">
@@ -84,6 +84,7 @@ export default async function UnsortedPage() {
                 currencies={currencies}
                 fields={fields}
                 settings={formSettings}
+                models={models}
               />
             </div>
           </Card>

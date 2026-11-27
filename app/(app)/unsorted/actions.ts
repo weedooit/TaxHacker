@@ -5,6 +5,7 @@ import { type InvoicePage, loadAttachmentsForAI } from "@/ai/attachments"
 import { buildLLMPrompt } from "@/ai/prompt"
 import { fieldsToJsonSchema } from "@/ai/schema"
 import { transactionFormSchema } from "@/forms/transactions"
+import config from "@/lib/config"
 import { ActionState } from "@/lib/actions"
 import { getCurrentUser, isAiBalanceExhausted, isSubscriptionExpired } from "@/lib/auth"
 import {
@@ -34,10 +35,14 @@ import { revalidatePath } from "next/cache"
 import path from "path"
 
 export async function analyzeFileAction(
-  fileId: string
+  fileId: string,
+  selectedId?: string
 ): Promise<ActionState<AnalysisResult>> {
   const user = await getCurrentUser()
 
+  if (selectedId !== undefined && (!config.selfHosted.isEnabled || typeof selectedId !== "string")) {
+    return { success: false, error: "Invalid model selection" }
+  }
   const ownedFile = fileId ? await getFileById(fileId, user.id) : null
   if (!ownedFile) {
     return { success: false, error: "File not found or does not belong to the user" }
@@ -77,7 +82,7 @@ export async function analyzeFileAction(
 
   const schema = fieldsToJsonSchema(fields)
 
-  const results = await analyzeTransaction(prompt, schema, attachments, ownedFile.id, user.id)
+  const results = await analyzeTransaction(prompt, schema, attachments, ownedFile.id, user.id, selectedId)
 
   if (results.data?.tokensUsed && results.data.tokensUsed > 0) {
     await updateUser(user.id, { aiBalance: { decrement: 1 } })
