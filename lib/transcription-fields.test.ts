@@ -172,3 +172,11 @@ it("keeps the full total separate from an outstanding balance or a subtotal befo
   expect(fieldsFromTranscription(beforeStamp, schema).total).toBeUndefined()
   expect(fieldsFromTranscription(beforeStamp + "\nTotal 239,000 DT", schema).total).toBe("239.000")
 })
+
+it("uses consistent amount columns when the currency wording is missing, without inferring it from an ID", () => {
+  const raw = "Facture VL-007\nCode 542389\nService A 12,000 0,125\nTVA 2,280\nTotal 14,280"
+  expect(fieldsFromTranscription(raw, schema)).toMatchObject({ vat: "2.280", total: "14.280", ttc_imprime: "14,280" })
+  expect(fieldsFromTranscription(raw.replace("12,000 0,125", "0,125"), schema).total).toBeUndefined()
+  expect(fieldsFromTranscription(raw + "\nService B 12.000 0.125", schema).total).toBeUndefined()
+  expect(fieldsFromTranscription(raw, schema).currencyCode).toBeUndefined()
+})

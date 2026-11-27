@@ -175,6 +175,13 @@ export function fieldsFromTranscription(text: string, schema?: Record<string, un
   })
   const currency = invoiceCurrency(lines.join("\n"), amounts)
   set("currencyCode", currency)
+  // A pair of monetary columns such as "12,000 0,125" establishes the decimal comma even
+  // when OCR omits the amount in words. A standalone number, date or reference cannot establish it.
+  const separators = lines.flatMap((line) => {
+    const pair = line.match(/(?:^|\s)[+-]?\d+([.,])\d{3}\s+[+-]?0\1(\d{3})(?:\s+[A-Z]{2,3})?$/)
+    return pair && /[1-9]/.test(pair[2]) ? [pair[1]] : []
+  })
+  const decimalSeparator = unique(separators)
   const rates = [...new Set(amounts.flatMap((a) => (a.kind === "vat" && a.rate ? [a.rate] : [])))]
   if (rates.length) {
     set("taux_tva_imprime", rates.join(" | "))
@@ -193,7 +200,8 @@ export function fieldsFromTranscription(text: string, schema?: Record<string, un
     set(printedCode, printed)
     if (!numericCode) continue
     const unit = best.find((a) => a.unit)?.unit ?? currency
-    if (/^[+-]?\d{1,3}[.,]\d{3}$/.test(printed) && !threePlaces.includes(unit ?? "")) continue
+    const ambiguous = printed.match(/^[+-]?\d{1,3}([.,])\d{3}$/)
+    if (ambiguous && !threePlaces.includes(unit ?? "") && (unit || ambiguous[1] !== decimalSeparator)) continue
     if (/^[+-]?\d{1,3}[ '\u00a0\u202f’]\d{3}$/.test(printed) && threePlaces.includes(unit ?? "")) continue
     set(numericCode, decimal(printed, unit))
   }
