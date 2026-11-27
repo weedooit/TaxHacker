@@ -164,3 +164,11 @@ describe("Custom chat output", () => {
     expect(f.issuedAt).toBeUndefined()
   })
 })
+
+it("keeps the full total separate from an outstanding balance or a subtotal before stamp duty", () => {
+  const text = "Facture T-021\nTotal HT 200,000 DT\nTotal TTC 238,000 DT\nAcompte 100,000 DT\nNet à payer 138,000 DT"
+  expect(fieldsFromTranscription(text, schema).total).toBe("238.000")
+  const beforeStamp = "Facture T-059\nMontant net TTC 238,000 DT\nDroit de timbre 1,000 DT"
+  expect(fieldsFromTranscription(beforeStamp, schema).total).toBeUndefined()
+  expect(fieldsFromTranscription(beforeStamp + "\nTotal 239,000 DT", schema).total).toBe("239.000")
+})

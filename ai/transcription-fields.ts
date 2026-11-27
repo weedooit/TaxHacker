@@ -56,7 +56,7 @@ function issueDate(value: string) {
 }
 
 type AmountKind = "net" | "vat" | "stamp" | "gross" | "fodec"
-type Amount = { kind: AmountKind; printed: string; unit?: string; rank: number; rate?: string }
+type Amount = { kind: AmountKind; printed: string; unit?: string; rank: number; rate?: string; payable?: boolean }
 
 function amountLine(line: string): Amount | undefined {
   const m = line.match(
@@ -80,8 +80,9 @@ function amountLine(line: string): Amount | undefined {
   }
   if (label?.field === "total") {
     // A standalone final Total after the tax summary includes fees added after a net TTC.
-    const rank = key === "total" ? 2 : label.priority >= 3 ? 4 : 1
-    return { ...value, kind: "gross", rank }
+    const payable = label.priority === 3 || /^(?:amountdue|totaldue)$/.test(key)
+    const rank = key === "total" ? 2 : label.priority >= 3 ? label.priority : 1
+    return { ...value, kind: "gross", rank, payable }
   }
 }
 
@@ -160,9 +161,18 @@ export function fieldsFromTranscription(text: string, schema?: Record<string, un
 
   const allAmounts = lines.map(amountLine).filter((a) => a !== undefined)
   const summaryStart = allAmounts.findIndex((a) => a.kind !== "gross")
-  const amounts = allAmounts.filter(
-    (a, i) => a.kind !== "gross" || a.rank !== 2 || summaryStart === -1 || i > summaryStart
+  const hasPayment = lines.some((line) =>
+    /^(?:acompte|avance payée|montant (?:déjà )?payé|deposit|amount paid|payment received)\s*[:=]?\s*[+-]?\d/i.test(
+      line
+    )
   )
+  const stampIndex = allAmounts.findIndex((a) => a.kind === "stamp" && /[1-9]/.test(a.printed))
+  const amounts = allAmounts.filter((a, i) => {
+    if (a.kind !== "gross") return true
+    if (a.payable && hasPayment) return false
+    if (a.rank <= 2 && i < stampIndex) return false
+    return a.rank !== 2 || i > summaryStart
+  })
   const currency = invoiceCurrency(lines.join("\n"), amounts)
   set("currencyCode", currency)
   const rates = [...new Set(amounts.flatMap((a) => (a.kind === "vat" && a.rate ? [a.rate] : [])))]
