@@ -2,6 +2,7 @@
 
 import { currencyDigits, currencyStep } from "@/lib/money"
 
+import { previewMissingFields } from "@/app/(app)/transactions/fill-fields"
 import { deleteTransactionAction, saveTransactionAction } from "@/app/(app)/transactions/actions"
 import { ItemsDetectTool } from "@/components/agents/items-detect"
 import ToolWindow from "@/components/agents/tool-window"
@@ -22,6 +23,7 @@ import { startTransition, useActionState, useEffect, useMemo, useState } from "r
 
 export default function TransactionEditForm({
   transaction,
+  readings,
   categories,
   projects,
   currencies,
@@ -29,6 +31,7 @@ export default function TransactionEditForm({
   settings,
 }: {
   transaction: Transaction
+  readings: { fileId: string; filename: string; model: string }[]
   categories: Category[]
   projects: Project[]
   currencies: Currency[]
@@ -39,6 +42,9 @@ export default function TransactionEditForm({
   const [deleteState, deleteAction, isDeleting] = useActionState(deleteTransactionAction, null)
   const [saveState, saveAction, isSaving] = useActionState(saveTransactionAction, null)
 
+  const [filling, setFilling] = useState(false)
+  const [targetField, setTargetField] = useState("")
+  const [fieldMessage, setFieldMessage] = useState("")
   const extraFields = fields.filter((field) => field.isExtra)
   const [formData, setFormData] = useState({
     name: transaction.name || "",
@@ -56,12 +62,33 @@ export default function TransactionEditForm({
     items: transaction.items || [],
     ...extraFields.reduce(
       (acc, field) => {
-        acc[field.code] = transaction.extra?.[field.code as keyof typeof transaction.extra] || ""
+        acc[field.code] = transaction.extra?.[field.code as keyof typeof transaction.extra] ?? ""
         return acc
       },
       {} as Record<string, any>
     ),
   })
+
+  const blankCodes = extraFields.filter((f) => f.llm_prompt?.trim() && String(Reflect.get(formData, f.code) ?? "").trim() === "").map((f) => f.code)
+  async function fillMissing(fileId: string) {
+    if (filling || !blankCodes.length) return
+    setFilling(true)
+    setFieldMessage("")
+    try {
+      const { output, unavailable } = await previewMissingFields(transaction.id, fileId, targetField && blankCodes.includes(targetField) ? [targetField] : blankCodes)
+      setFormData((current) => ({
+        ...current,
+        ...Object.fromEntries(Object.entries(output).filter(([code]) => String(Reflect.get(current, code) ?? "").trim() === "")),
+      }))
+      const count = Object.keys(output).length
+      const summary = count ? `${count} ${count === 1 ? "field" : "fields"} filled. Review and save the transaction.` : "No supported value found."
+      setFieldMessage(unavailable ? summary + " Some field instructions could not be processed." : summary)
+    } catch (error) {
+      setFieldMessage(error instanceof Error ? error.message : "Could not fill the fields.")
+    } finally {
+      setFilling(false)
+    }
+  }
 
   const fieldMap = useMemo(() => {
     return fields.reduce(
@@ -209,6 +236,25 @@ export default function TransactionEditForm({
         isRequired={fieldMap.note.isRequired}
       />
 
+      {readings.length > 0 && blankCodes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label="Field to fill from saved text" className="rounded-md border bg-background px-2 py-1.5 text-sm"
+            disabled={filling} value={blankCodes.includes(targetField) ? targetField : ""} onChange={(e) => setTargetField(e.target.value)}>
+            <option value="">All empty fields</option>
+            {extraFields.filter((field) => blankCodes.includes(field.code)).map((field) => (
+              <option key={field.code} value={field.code}>{field.name}</option>
+            ))}
+          </select>
+          {readings.map((reading) => (
+            <Button key={reading.fileId} type="button" variant="outline" disabled={filling || isSaving}
+              title={reading.model} onClick={() => fillMissing(reading.fileId)}>
+              {filling ? "Filling fields…" : "Fill empty fields from saved text"}{readings.length > 1 ? " · " + reading.filename : ""}
+            </Button>
+          ))}
+        </div>
+      )}
+      {fieldMessage && <p role="status" className="text-sm">{fieldMessage}</p>}
+
       <div className="flex flex-wrap gap-4">
         {extraFields.map((field) => (
           <FormInput
@@ -216,7 +262,8 @@ export default function TransactionEditForm({
             type="text"
             title={field.name}
             name={field.code}
-            defaultValue={(formData[field.code as keyof typeof formData] as string) || ""}
+            value={String(Reflect.get(formData, field.code) ?? "")}
+            onChange={(e) => setFormData((current) => ({ ...current, [field.code]: e.target.value }))}
             isRequired={field.isRequired}
             className={field.type === "number" ? "max-w-36" : "max-w-full"}
           />
@@ -237,7 +284,7 @@ export default function TransactionEditForm({
           </>
         </Button>
 
-        <Button type="submit" disabled={isSaving}>
+        <Button type="submit" disabled={isSaving || filling}>
           {isSaving ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />

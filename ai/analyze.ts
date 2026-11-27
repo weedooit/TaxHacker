@@ -6,12 +6,14 @@ import { selectAnalysisProviders } from "@/lib/analysis-models"
 import { getSettings } from "@/models/settings"
 import { prisma } from "@/lib/db"
 import type { ModelReading } from "@/lib/model-reading"
+import type { PromptField } from "./prompt-fields"
 import type { InvoicePage } from "./attachments"
 import { requestLLM } from "./providers/llmProvider"
 
 export type AnalysisResult = {
   output: Record<string, string>
   tokensUsed: number
+  fieldWarning?: string
   reading?: ModelReading
 }
 
@@ -21,7 +23,8 @@ export async function analyzeTransaction(
   invoicePages: InvoicePage[],
   fileId: string,
   userId: string,
-  selectedId?: string
+  selectedId?: string,
+  promptFields: PromptField[] = []
 ): Promise<ActionState<AnalysisResult>> {
   const settings = await getSettings(userId, true)
 
@@ -32,6 +35,7 @@ export async function analyzeTransaction(
       schema,
       invoicePages,
       keepModelText: true,
+      promptFields,
     }, selectedId !== undefined)
 
     if (response.error) {
@@ -42,7 +46,7 @@ export async function analyzeTransaction(
     const tokensUsed = response.tokensUsed || 0
 
     const reading = typeof response.modelText === "string" && response.modelId
-      ? { model: response.modelId, text: response.modelText, pages: response.pages }
+      ? { model: response.modelId, providerId: response.providerId, text: response.modelText, pages: response.pages }
       : undefined
     if (reading) {
       await saveModelReading(fileId, userId, reading, Object.keys(result).length ? result : undefined, selectedId !== undefined)

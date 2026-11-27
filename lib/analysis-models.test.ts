@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { activeAnalysisModels, selectAnalysisProviders } from "./analysis-models"
+import { activeAnalysisModels, modelForSavedReading, selectAnalysisProviders } from "./analysis-models"
 
 const chat = "custom_11111111-1111-4111-8111-111111111111"
 const ocr = "custom_22222222-2222-4222-8222-222222222222"
@@ -25,4 +25,11 @@ describe("invoice model selection", () => {
       expect(() => selectAnalysisProviders(disabled, id)).toThrow("no longer active")
     }
   })
+})
+
+it("reuses the exact saved connection and declines ambiguous legacy model names", () => {
+  const other = { ...settings, [ocr + "_format"]: "chat", [ocr + "_model"]: "local/vision" }
+  expect(modelForSavedReading(other, { model: "local/vision" })).toBeUndefined()
+  expect(modelForSavedReading(other, { model: "local/vision", providerId: chat })?.id).toBe(chat)
+  expect(modelForSavedReading({ ...other, [chat + "_enabled"]: "false" }, { model: "local/vision", providerId: chat })).toBeUndefined()
 })

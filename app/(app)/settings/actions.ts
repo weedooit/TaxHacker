@@ -319,6 +319,12 @@ export async function deleteCategoryAction(userId: string, code: string) {
   return { success: true }
 }
 
+function refreshFieldForms() {
+  revalidatePath("/settings/fields")
+  revalidatePath("/unsorted")
+  revalidatePath("/transactions/[transactionId]", "page")
+}
+
 export async function addFieldAction(userId: string, data: Prisma.FieldCreateInput) {
   const validatedForm = fieldFormSchema.safeParse(data)
 
@@ -336,7 +342,7 @@ export async function addFieldAction(userId: string, data: Prisma.FieldCreateInp
     isRequired: validatedForm.data.isRequired,
     isExtra: true,
   })
-  revalidatePath("/settings/fields")
+  refreshFieldForms()
 
   return { success: true, field }
 }
@@ -356,7 +362,7 @@ export async function editFieldAction(userId: string, code: string, data: Prisma
     isVisibleInAnalysis: validatedForm.data.isVisibleInAnalysis,
     isRequired: validatedForm.data.isRequired,
   })
-  revalidatePath("/settings/fields")
+  refreshFieldForms()
 
   return { success: true, field }
 }
@@ -367,6 +373,6 @@ export async function deleteFieldAction(userId: string, code: string) {
   } catch (error) {
     return { success: false, error: "Failed to delete field" + error }
   }
-  revalidatePath("/settings/fields")
+  refreshFieldForms()
   return { success: true }
 }

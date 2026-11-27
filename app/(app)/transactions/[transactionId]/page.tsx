@@ -3,6 +3,9 @@ import TransactionEditForm from "@/components/transactions/edit"
 import TransactionFiles from "@/components/transactions/transaction-files"
 import { Card } from "@/components/ui/card"
 import { getCurrentUser } from "@/lib/auth"
+import config from "@/lib/config"
+import { modelForSavedReading } from "@/lib/analysis-models"
+import { savedModelReading } from "@/lib/model-reading"
 import { incompleteTransactionFields } from "@/lib/stats"
 import { getCategories } from "@/models/categories"
 import { getCurrencies } from "@/models/currencies"
@@ -50,6 +53,10 @@ export default async function TransactionPage({ params }: { params: Promise<{ tr
         <div className="w-full p-5">
           <TransactionEditForm
             transaction={transaction}
+            readings={config.selfHosted.isEnabled ? files.flatMap((file) => {
+              const reading = savedModelReading(file.metadata)
+              return reading?.text && !reading.pages && modelForSavedReading(settings, reading) ? [{ fileId: file.id, filename: file.filename, model: reading.model }] : []
+            }) : []}
             categories={categories}
             currencies={currencies}
             settings={settings}

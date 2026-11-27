@@ -174,6 +174,7 @@ export default function AnalyzeForm({
       if (!results.success) {
         setAnalyzeError(results.error ? results.error : "Something went wrong...")
       } else {
+        setAnalyzeError(results.data?.fieldWarning || "")
         setReading(results.data?.reading || null)
         const nonEmptyFields = Object.fromEntries(
           Object.entries(results.data?.output || {}).filter(

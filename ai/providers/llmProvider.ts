@@ -1,3 +1,4 @@
+import { extractPromptFields, missingStructuredFields, type PromptField } from "../prompt-fields"
 import { invoiceFieldsFromModelText } from "../transcription-fields"
 import type { InvoicePage } from "../attachments"
 import { readOcrPages } from "../ocr"
@@ -11,6 +12,7 @@ const MAX_CHAT_PAGES = 4
 export type LLMProvider = "openai" | "google" | "mistral" | "openai_compatible" | "multipart_ocr"
 
 export interface LLMConfig {
+  id?: string
   provider: LLMProvider
   apiKey: string
   model: string
@@ -27,6 +29,7 @@ export interface LLMRequest {
   schema?: Record<string, unknown>
   attachments?: any[]
   invoicePages?: InvoicePage[]
+  promptFields?: PromptField[]
   keepModelText?: boolean
 }
 
@@ -34,6 +37,8 @@ export interface LLMResponse {
   output: Record<string, string>
   modelText?: string
   pages?: string[]
+  providerId?: string
+  fieldWarning?: string
   modelId?: string
   tokensUsed?: number
   provider: LLMProvider
@@ -41,8 +46,8 @@ export interface LLMResponse {
   status?: number
 }
 
-function createChatClient(config: LLMConfig, maxRetries?: number) {
-  const options = { model: config.model, apiKey: config.apiKey, temperature: 0, maxRetries }
+function createChatClient(config: LLMConfig, maxRetries?: number, maxTokens?: number) {
+  const options = { model: config.model, apiKey: config.apiKey, temperature: 0, maxRetries, maxTokens }
   switch (config.provider) {
     case "openai": return new ChatOpenAI(options)
     case "google": return new ChatGoogleGenerativeAI(options)
@@ -51,6 +56,16 @@ function createChatClient(config: LLMConfig, maxRetries?: number) {
       return new ChatOpenAI({ ...options, apiKey: config.apiKey || "not-needed", configuration: { baseURL: config.baseUrl?.trim() } })
     default: throw new Error("Unsupported chat provider")
   }
+}
+
+export async function fillFieldsFromReading(config: LLMConfig, raw: string, fields: PromptField[]) {
+  const model = createChatClient(config, 0, 512)
+  return extractPromptFields(raw, fields, async (instructions, transcription) => {
+    const answer = await model.invoke([new SystemMessage(instructions), new HumanMessage(transcription)], {
+      signal: AbortSignal.timeout(120000),
+    })
+    return typeof answer.content === "string" ? answer.content : answer.content.map((part) => typeof part === "string" ? part : part.type === "text" ? part.text : "").join("")
+  })
 }
 
 export async function probeConnection(config: LLMConfig) {
@@ -98,9 +113,15 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
     if (config.provider === "openai_compatible") {
       const raw = await model.invoke(messages)
       const text = typeof raw.content === "string" ? raw.content : raw.content.map((c: any) => c.text || "").join("")
-      if (config.custom && req.keepModelText) {
+      if (req.keepModelText) {
         const output = invoiceFieldsFromModelText(text, req.schema)
-        return { output, modelText: text, modelId: config.model, provider: config.provider }
+        const pending = missingStructuredFields(text, req.promptFields ?? [])
+        const extracted = pending.length ? await fillFieldsFromReading(config, text, pending) : undefined
+        if (extracted) Object.assign(output, extracted.output)
+        return {
+          output, modelText: text, modelId: config.model, provider: config.provider,
+          fieldWarning: extracted?.unavailable ? "Some field instructions could not be processed. The original model output is available below." : undefined,
+        }
       }
       modelText = text
       response = JSON.parse(text.replace(/```(?:json)?\s*/g, "").trim())
@@ -147,7 +168,7 @@ export async function requestLLM(settings: LLMSettings, req: LLMRequest, selecte
     const response = await requestLLMUnified(config, req)
 
     if (!response.error) {
-      return response
+      return { ...response, providerId: config.id }
     }
     if (selectedOnly) {
       const status = response.status ? ` (HTTP ${response.status})` : ""

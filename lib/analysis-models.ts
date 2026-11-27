@@ -11,6 +11,7 @@ export function providerConfig(settings: Record<string, string>, id: string): LL
   const format = settings[id + "_format"]
   if (custom && format !== "chat" && format !== "ocr") return
   return {
+    id,
     provider: custom ? (format === "ocr" ? "multipart_ocr" : "openai_compatible") : id as LLMConfig["provider"],
     model: settings[meta.modelName] || meta.defaultModelName,
     apiKey: settings[meta.apiKeyName] || "",
@@ -39,4 +40,11 @@ export function selectAnalysisProviders(settings: Record<string, string>, select
   const selected = active.find(entry => entry.id === selectedId)
   if (!selected) throw new Error("This model is no longer active or configured. Refresh the model list.")
   return [selected.config]
+}
+
+export function modelForSavedReading(settings: Record<string, string>, reading: { model: string; providerId?: string }) {
+  const matches = activeAnalysisModels(settings).filter(({ id, config }) =>
+    config.provider === "openai_compatible" && config.model === reading.model && (!reading.providerId || id === reading.providerId)
+  )
+  return matches.length === 1 ? matches[0].config : undefined
 }

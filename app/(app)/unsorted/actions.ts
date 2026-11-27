@@ -3,6 +3,7 @@
 import { AnalysisResult, analyzeTransaction } from "@/ai/analyze"
 import { type InvoicePage, loadAttachmentsForAI } from "@/ai/attachments"
 import { buildLLMPrompt } from "@/ai/prompt"
+import { promptedCustomFields } from "@/ai/prompt-fields"
 import { fieldsToJsonSchema } from "@/ai/schema"
 import { transactionFormSchema } from "@/forms/transactions"
 import config from "@/lib/config"
@@ -82,7 +83,7 @@ export async function analyzeFileAction(
 
   const schema = fieldsToJsonSchema(fields)
 
-  const results = await analyzeTransaction(prompt, schema, attachments, ownedFile.id, user.id, selectedId)
+  const results = await analyzeTransaction(prompt, schema, attachments, ownedFile.id, user.id, selectedId, promptedCustomFields(fields))
 
   if (results.data?.tokensUsed && results.data.tokensUsed > 0) {
     await updateUser(user.id, { aiBalance: { decrement: 1 } })
