@@ -13,7 +13,7 @@ import { closestCenter, DndContext, PointerSensor, useSensor, useSensors } from 
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CircleCheckBig, Edit, GripVertical } from "lucide-react"
 import Link from "next/link"
-import { useActionState, useRef, useState } from "react"
+import { type FormEvent, useRef, useState } from "react"
 
 function getInitialProviderOrder(settings: Record<string, string>) {
   let order: string[] = []
@@ -35,7 +35,22 @@ export default function LLMSettingsForm({
   fields: Field[]
   isSelfHosted: boolean
 }) {
-  const [saveState, saveAction, pending] = useActionState(saveSettingsAction, null)
+  const [saveState, setSaveState] = useState<Awaited<ReturnType<typeof saveSettingsAction>> | null>(null)
+  const [pending, setPending] = useState(false)
+  async function saveForm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending) return
+    const data = new FormData(event.currentTarget)
+    setPending(true)
+    setSaveState(null)
+    try {
+      setSaveState(await saveSettingsAction(null, data))
+    } catch {
+      setSaveState({ success: false, error: "Could not save settings." })
+    } finally {
+      setPending(false)
+    }
+  }
   const [providerOrder, setProviderOrder] = useState<string[]>(getInitialProviderOrder(settings))
 
   // Controlled values for each provider
@@ -64,7 +79,7 @@ export default function LLMSettingsForm({
 
   return (
     <>
-      <form action={saveAction} className="space-y-4">
+      <form onSubmit={saveForm} className="space-y-4">
         {isSelfHosted && (
           <div className="space-y-2">
             <label className="text-sm font-medium">LLM providers</label>
