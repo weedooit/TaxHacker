@@ -22,6 +22,18 @@ export function matchPrintedFields(text: string, codes: string[]): FieldMatches 
     const label = pair[1].trim().split(/\s{2,}/).at(-1)!.trim()
     if (label.length <= 100 && /\p{L}/u.test(label)) rows.push({ label, value: pair[2].trim() })
   }
+  // A header band followed by a numeric band supplies same-column evidence.
+  // Only accept equal numbers of headers and values in the contiguous band.
+  const bands = text.split(/\r?\n/).map(line => line.trim().split(/\s{2,}/))
+  for (let i = 1; i < bands.length; i++) {
+    const previous = bands[i - 1], current = bands[i]
+    const prefix = previous.findIndex(cell => /[.:\d]/u.test(cell))
+    const headers = prefix < 0 ? previous : previous.slice(0, prefix)
+    if (headers.length < 2 || headers.some(cell => !/\p{L}/u.test(cell))) continue
+    const nextLabel = current.findIndex(cell => decimal(cell.trim()) === undefined)
+    const values = nextLabel < 0 ? current : current.slice(0, nextLabel)
+    if (values.length === headers.length) headers.forEach((label, j) => rows.push({ label, value: values[j].trim() }))
+  }
   const matches: FieldMatches = new Map()
   for (const code of codes) {
     const terms = words(code).filter(word => !["printed", "imprime", "imprimee"].includes(word))
@@ -38,8 +50,9 @@ export function matchPrintedFields(text: string, codes: string[]): FieldMatches 
   }
   // Use the same unambiguous document header and currency checks as transcription analysis.
   const cells = text.split(/\r?\n/).flatMap(line => line.trim().split(/ {2,}/)).join("\n")
-  const headerFields = { numero_de_factur: "Invoice number", currencyCode: "Document currency" }
-  const header = fieldsFromTranscription(cells, { properties: headerFields })
+  const headerFields = { numero_de_factur: "Invoice number", currencyCode: "Document currency", issuedAt: "Issue date", untaxed_amount: "Net amount" }
+  const labeled = rows.map(row => row.label + ": " + row.value).join("\n")
+  const header = fieldsFromTranscription(cells + "\n" + labeled, { properties: headerFields })
   for (const [code, label] of Object.entries(headerFields)) {
     if (codes.includes(code) && header[code]) matches.set(code, { label, value: header[code] })
   }
@@ -91,6 +104,13 @@ export function parseImageFields(text: string, schema: unknown, matches: FieldMa
     if (value === null || value === "") return null
     if (properties[code].type === "boolean") return z.boolean().parse(value)
     const printed = z.string().parse(value)
+    if (code === "issuedAt") {
+      const date = new Date(printed + "T00:00:00Z")
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(printed) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== printed) {
+        invalid.add(code)
+        return null
+      }
+    }
     if (properties[code].type !== "number") return printed
     const amount = decimal(printed)
     if (amount === undefined) invalid.add(code)

@@ -47,7 +47,7 @@ function invoiceHeader(line: string) {
 
 function issueDate(value: string) {
   const m = fold(value).match(
-    /^(?:du|date de (?:la )?facture|invoice date|date)\s*:?\s*(\d{1,2})(?:\s+([a-z]+)\s+|\/(\d{1,2})\/)(\d{4})\b/
+    /^(?:du|date de (?:la )?facture|date (?:de )?creation (?:de (?:la )?)?facture|invoice date|date)\s*:?\s*(\d{1,2})(?:\s+([a-z]+)\s+|\/(\d{1,2})\/)(\d{4})\b/
   )
   if (!m) return
   const month = m[2] ? months.indexOf(m[2]) + 1 : Number(m[3])
@@ -288,7 +288,7 @@ export function fieldsFromTranscription(text: string, schema?: Record<string, un
   set("numero_de_factur", id)
   const dates = [
     ...headers.map((h) => h.tail),
-    ...lines.filter((s) => /^(?:date de (?:la )?facture|invoice date|date\s*[:\d])/i.test(s)),
+    ...lines.filter(s => /^date|^invoice date/i.test(s)),
   ]
     .map(issueDate)
     .filter((d) => d !== undefined)

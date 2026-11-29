@@ -210,3 +210,26 @@ it("discards an unsupported explicitly named charge and constrains Settings choi
   expect(r.output).toEqual({ levy: null, bucket: "transport" })
   expect(r.modelText).toBe(value)
 })
+
+it("checks real calendar dates and keeps the raw invalid answer for inspection", async () => {
+  const raw = '{"issuedAt":"2026-02-31"}'
+  invoke.mockResolvedValueOnce({ content: raw })
+  const r = await requestLLM({ providers: [{ ...provider, imageFields: true }] }, {
+    prompt: "Read the issue date", keepModelText: true, attachments: [{ contentType: "image/png", base64: "AA==" }],
+    schema: { properties: { issuedAt: { type: "string" } } },
+  }, true)
+  expect(r.output.issuedAt).toBeNull()
+  expect(r.modelText).toBe(raw)
+  expect(r.fieldWarning).toContain("issuedAt")
+})
+
+it("matches printed table fields by column and keeps the invoice issue date separate from its due date", async () => {
+  const raw = '{"issuedAt":{"Issue date":"2024-02-29"},"rebate_printed":{"REBATE":"0,000"}}'
+  invoke.mockResolvedValueOnce({ content: raw })
+  const r = await requestLLM({ providers: [{ ...provider, imageFields: true }] }, {
+    prompt: "Copy the printed rebate and issue date", keepModelText: true, attachments: [{ contentType: "image/png", base64: "AA==" }],
+    loadDocumentText: async () => "Invoice # Z-42\nInvoice date: 29/02/2024\nDue date: 15/03/2024\nFEE  REBATE\n9,050  0,000",
+    schema: { properties: { issuedAt: { type: "string" }, rebate_printed: { type: "string" } } },
+  }, true)
+  expect(r.output).toEqual({ issuedAt: "2024-02-29", rebate_printed: "0,000" })
+})
