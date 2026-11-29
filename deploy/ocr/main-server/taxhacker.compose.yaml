@@ -1,3 +1,3 @@
 services:
   app:
-    image: ghcr.io/weedooit/taxhacker-ocr@sha256:0f0b32aae75e77385fdfbda45d680b8a545ca57eb3071fd02c9f6fe355e1316f
+    image: ghcr.io/weedooit/taxhacker-ocr@sha256:247bcbeda20a39e0ef890acec1598c4a5e4c998c97375b627ec023e78e0f2333
