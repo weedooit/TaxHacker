@@ -56,7 +56,7 @@ export async function analyzeTransaction(
     const tokensUsed = response.tokensUsed || 0
 
     const reading = typeof response.modelText === "string" && response.modelId
-      ? { model: response.modelId, providerId: response.providerId, text: response.modelText, pages: response.pages, imageFields: response.imageFields }
+      ? { model: response.modelId, providerId: response.providerId, text: response.modelText, pages: response.pages, imageFields: response.imageFields, verifiedFields: response.verifiedFields }
       : undefined
     if (reading) {
       await saveModelReading(fileId, userId, reading, Object.keys(result).length ? result : undefined, selectedId !== undefined)

@@ -234,3 +234,16 @@ it("matches printed table fields by column and keeps the invoice issue date sepa
   }, true)
   expect(r.output).toEqual({ issuedAt: "2024-02-29", rebate_printed: "0,000" })
 })
+
+it("reconciles two representations of a corroborated printed row and preserves a genuine objection", async () => {
+  const raw = '{"total":{"unverified":"72.15"},"ttc_printed":{"unverified":"85,010"},"fee":{"unverified":"The fee was waived"},"fee_printed":{"FEE":"2,000"}}'
+  invoke.mockResolvedValueOnce({ content: raw })
+  const r = await requestLLM({ providers: [{ ...provider, imageFields: true }] }, {
+    prompt: "Read the total and printed charges", keepModelText: true, attachments: [{ contentType: "image/png", base64: "AA==" }],
+    schema: { properties: { total: { type: "number" }, ttc_printed: { type: "string" }, fee: { type: "number" }, fee_printed: { type: "string" } } },
+    loadDocumentText: async () => "TTC: 85,010\nFEE: 2,000",
+  }, true)
+  expect(r.output).toEqual({ total: "85.010", ttc_printed: "85,010", fee: null, fee_printed: "2,000" })
+  expect(r.verifiedFields?.total).toEqual({ label: "TTC", value: "85,010" })
+  expect(r.modelText).toBe(raw)
+})

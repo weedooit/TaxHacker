@@ -3,7 +3,7 @@ import { invoiceFieldsFromModelText } from "../transcription-fields"
 import type { InvoicePage } from "../attachments"
 import { imageFieldSchema, matchPrintedFields, parseImageFields, type ImageFieldValues } from "../image-fields"
 import { fieldsFromBlocks } from "../block-fields"
-import { readBlockDocument, type ModelReading } from "../../lib/model-reading"
+import { readBlockDocument, type ModelReading, type VerifiedFields } from "../../lib/model-reading"
 import { readOcrPages } from "../ocr"
 import { ChatOpenAI } from "@langchain/openai"
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai"
@@ -48,6 +48,7 @@ export interface LLMResponse {
   pages?: string[]
   providerId?: string
   imageFields?: boolean
+  verifiedFields?: VerifiedFields
   fieldWarning?: string
   modelId?: string
   tokensUsed?: number
@@ -157,9 +158,9 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
         ...images, { type: "text", text: text ? instruction + "\nEmbedded text from the same PDF:\n" + text : instruction },
       ] })], { signal: AbortSignal.timeout(480000), response_format: format })
       const raw = typeof answer.content === "string" ? answer.content : answer.content.map(part => part.type === "text" ? part.text : "").join("")
-      const { output, invalid } = parseImageFields(raw, req.schema, matches, text)
+      const { output, invalid, verifiedFields } = parseImageFields(raw, req.schema, matches, text)
       return {
-        output, modelText: raw, imageFields: true, modelId: config.model, provider: config.provider,
+        output, verifiedFields, modelText: raw, imageFields: true, modelId: config.model, provider: config.provider,
         fieldWarning: invalid.length ? "Check the raw response for these unverified fields: " + invalid.join(", ") : undefined,
       }
     }

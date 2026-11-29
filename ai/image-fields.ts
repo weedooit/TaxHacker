@@ -1,4 +1,4 @@
-import { fieldsFromTranscription } from "./transcription-fields"
+import { fieldsFromTotalsTables, fieldsFromTranscription } from "./transcription-fields"
 import { z } from "zod"
 import { classifyInvoiceAmount, decimal } from "./ocr-invoice-totals"
 
@@ -105,6 +105,21 @@ export function parseImageFields(text: string, schema: unknown, matches: FieldMa
   const { properties } = definition.parse(schema)
   const values = z.record(z.unknown()).parse(JSON.parse(text))
   const invalid = new Set<string>()
+  const verified = new Map<string, PrintedPair>()
+  const confirmedRows = new Map<string, string>()
+  const rowKey = (row: PrintedPair) => JSON.stringify([row.label, row.value])
+  for (const [code, row] of matches) {
+    const record = z.record(z.string()).safeParse(values[code])
+    if (!record.success || Object.keys(record.data).length !== 1) continue
+    // An OCR model can copy the printed value into the slot intended for an explanation.
+    const copy = record.data[row.label] ?? record.data.unverified
+    if (copy === row.value || (typeof copy === "string" && decimal(row.value) !== undefined && decimal(copy) === decimal(row.value))) {
+      confirmedRows.set(rowKey(row), row.label + ": " + row.value)
+    }
+  }
+  // Reconcile numeric and printed forms only when the document and an independent
+  // model field agree on the same row. Preserve an explicit reason for abstaining.
+  const corroboratedTotals = fieldsFromTotalsTables([[...confirmedRows.values()]], { properties })
   function scalar(code: string, value: unknown): Scalar {
     if (value === null || value === "") return null
     if (properties[code].type === "boolean") return z.boolean().parse(value)
@@ -134,11 +149,17 @@ export function parseImageFields(text: string, schema: unknown, matches: FieldMa
       continue
     }
     const pair = matches.get(code)
-    if (pair && value !== null) {
+    if (pair) {
       const record = z.record(z.string()).safeParse(value)
-      if (record.success && Object.keys(record.data).length === 1 && record.data[pair.label] === pair.value) {
+      const copy = record.success ? record.data.unverified : undefined
+      const explicitObjection = copy !== undefined && copy !== pair.value && decimal(copy) === undefined
+      if (confirmedRows.has(rowKey(pair)) && !explicitObjection) {
         value = pair.value
-      } else { invalid.add(code); value = null }
+        verified.set(code, pair)
+      } else if (value !== null) { invalid.add(code); value = null }
+    } else if (typeof value === "string" && Object.hasOwn(corroboratedTotals, code) && decimal(value) !== undefined) {
+      const source = [...matches.values()].find(row => confirmedRows.has(rowKey(row)) && row.value === corroboratedTotals[code])
+      if (source) { value = source.value; verified.set(code, source) }
     } else if (value !== null && requiredLabel(field.description)) {
       const evidence = z.object({ quote: z.string(), value: z.string().min(1) }).safeParse(value)
       const normalize = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase()
@@ -151,5 +172,5 @@ export function parseImageFields(text: string, schema: unknown, matches: FieldMa
     }
     entries.push([code, scalar(code, value)])
   }
-  return { output: Object.fromEntries(entries), invalid: [...invalid] }
+  return { output: Object.fromEntries(entries), invalid: [...invalid], verifiedFields: Object.fromEntries(verified) }
 }

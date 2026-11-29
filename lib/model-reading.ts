@@ -1,6 +1,9 @@
 import { z } from "zod"
 
-export type ModelReading = { model: string; providerId?: string; text: string; pages?: string[]; imageFields?: boolean }
+const verifiedFieldSchema = z.record(z.object({ label: z.string(), value: z.string() }))
+export type VerifiedFields = z.infer<typeof verifiedFieldSchema>
+
+export type ModelReading = { model: string; providerId?: string; text: string; pages?: string[]; imageFields?: boolean; verifiedFields?: VerifiedFields }
 
 export function savedModelReading(metadata: unknown): ModelReading | null {
   if (!metadata || typeof metadata !== "object" || !("modelReading" in metadata)) return null
@@ -10,7 +13,8 @@ export function savedModelReading(metadata: unknown): ModelReading | null {
   const pages = "pages" in reading && Array.isArray(reading.pages) && reading.pages.every((p) => typeof p === "string")
     ? reading.pages as string[] : undefined
   const providerId = "providerId" in reading && typeof reading.providerId === "string" ? reading.providerId : undefined
-  return { model: reading.model, providerId, text: reading.text, pages, imageFields: "imageFields" in reading && reading.imageFields === true }
+  const verified = verifiedFieldSchema.safeParse("verifiedFields" in reading ? reading.verifiedFields : undefined)
+  return { verifiedFields: verified.success ? verified.data : undefined, model: reading.model, providerId, text: reading.text, pages, imageFields: "imageFields" in reading && reading.imageFields === true }
 }
 
 const documentSchema = z.object({

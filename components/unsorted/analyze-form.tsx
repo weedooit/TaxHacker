@@ -246,6 +246,16 @@ export default function AnalyzeForm({
           {reading.text ? (
             <pre tabIndex={0} dir="auto" className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-muted p-3 text-sm">{reading.text}</pre>
           ) : <p className="text-sm text-muted-foreground">The model returned no text.</p>}
+          {reading.verifiedFields && Object.keys(reading.verifiedFields).length > 0 && (
+            <details className="text-sm">
+              <summary className="cursor-pointer font-medium">Values verified against the PDF</summary>
+              <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1">
+                {Object.entries(reading.verifiedFields).map(([code, row]) => (
+                  <div key={code}><dt className="text-muted-foreground">{fieldMap[code]?.name || code}</dt><dd>{row.label} · {row.value}</dd></div>
+                ))}
+              </dl>
+            </details>
+          )}
           {reading.pages && (
             <details className="text-sm">
               <summary className="cursor-pointer font-medium">Raw OCR response (JSON)</summary>
