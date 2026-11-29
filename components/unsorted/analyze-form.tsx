@@ -14,7 +14,7 @@ import { FormInput, FormTextarea } from "@/components/forms/simple"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Category, Currency, Field, File, Project } from "@/prisma/client"
-import { format } from "date-fns"
+import { format, isValid } from "date-fns"
 import { ArrowDownToLine, Brain, Loader2, Trash2 } from "lucide-react"
 import { startTransition, useActionState, useMemo, useState } from "react"
 import { DuplicateModal } from "../transactions/duplicate-modal"
@@ -108,6 +108,8 @@ export default function AnalyzeForm({
       : {}),
     ...Object.fromEntries(Object.entries(previousOutput).filter(([, v]) => v !== null && v !== undefined && v !== "")),
   }))
+
+  const exchangeDate = new Date(formData.issuedAt || Date.now())
 
   async function saveAsTransaction(formData: FormData) {
     setSaveError("")
@@ -318,13 +320,13 @@ export default function AnalyzeForm({
           />
         </div>
 
-        {Number(formData.total) !== 0 && formData.currencyCode && formData.currencyCode !== settings.default_currency && (
-          <ToolWindow title={`Exchange rate on ${format(new Date(formData.issuedAt || Date.now()), "LLLL dd, yyyy")}`}>
+        {Number(formData.total) !== 0 && formData.currencyCode && formData.currencyCode !== settings.default_currency && isValid(exchangeDate) && (
+          <ToolWindow title={`Exchange rate on ${format(exchangeDate, "LLLL dd, yyyy")}`}>
             <CurrencyConverterTool
               originalTotal={Number(formData.total)}
               originalCurrencyCode={formData.currencyCode}
               targetCurrencyCode={settings.default_currency}
-              date={new Date(formData.issuedAt || Date.now())}
+              date={exchangeDate}
               onChange={(value) => setFormData((prev) => ({ ...prev, convertedTotal: value }))}
             />
             <input type="hidden" name="convertedCurrencyCode" value={settings.default_currency} />

@@ -28,7 +28,8 @@ export async function analyzeTransaction(
   promptFields: PromptField[] = [],
   savedReading?: ModelReading,
   promptForFields?: (codes: string[]) => string,
-  loadDocumentText?: () => Promise<string>
+  loadDocumentText?: () => Promise<string>,
+  fieldChoices?: Record<string, string[]>
 ): Promise<ActionState<AnalysisResult>> {
   const settings = await getSettings(userId, true)
 
@@ -42,6 +43,7 @@ export async function analyzeTransaction(
       savedReading,
       promptForFields,
       loadDocumentText,
+      fieldChoices,
       keepModelText: true,
       promptFields,
     }, selectedId !== undefined)

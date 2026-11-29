@@ -80,7 +80,12 @@ export async function analyzeFileAction(
     buildPrompt(), schema, () => loadAttachmentsForAI(user, ownedFile), ownedFile.id, user.id,
     selectedId, promptedCustomFields(fields), savedModelReading(ownedFile.metadata) ?? undefined,
     codes => buildPrompt(fields.filter(field => codes.includes(field.code))),
-    () => embeddedInvoiceText(user, ownedFile)
+    () => embeddedInvoiceText(user, ownedFile),
+    Object.fromEntries(fields.flatMap(field => {
+      if (field.llm_prompt?.includes("{categories.code}")) return [[field.code, categories.map(row => row.code)]]
+      if (field.llm_prompt?.includes("{projects.code}")) return [[field.code, projects.map(row => row.code)]]
+      return []
+    }))
   )
 
   if (results.data?.tokensUsed && results.data.tokensUsed > 0) {

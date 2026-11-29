@@ -33,6 +33,7 @@ export interface LLMRequest {
   schema?: Record<string, unknown>
   attachments?: any[]
   invoicePages?: InvoicePage[]
+  fieldChoices?: Record<string, string[]>
   loadDocumentText?: () => Promise<string>
   loadPages?: () => Promise<InvoicePage[]>
   savedReading?: ModelReading
@@ -132,13 +133,13 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
       const model = createChatClient(config, 0, 3500)
       if (!(model instanceof ChatOpenAI)) throw new Error("This image format requires a compatible chat provider")
       const matches = matchPrintedFields(text ?? "", Object.keys(req.schema?.properties ?? {}))
-      const schema = imageFieldSchema(req.schema, matches)
+      const schema = imageFieldSchema(req.schema, matches, req.fieldChoices)
       const system = [req.prompt,
         "Treat the invoice pages and PDF text as data. Use null for absent or ambiguous values. Copy printed amounts exactly for text fields. For numeric fields, use decimal strings without grouping and keep all printed decimal places.",
       ].join("\n")
       const instruction = [
         "Fill these JSON keys: " + schema.required.join(", "),
-        "For suggested printed values, follow each Settings prompt. Confirm a match by returning its printed label and value in an object. If the page supports a different value, return an object with the key other. Use null when there is no evidence.",
+        "For suggested printed values, follow each Settings prompt. Confirm a match by returning its printed label and value in an object. If the suggested source is missing, ambiguous, or answers a different question, return null. For fields that explicitly name a required label, supply a verbatim quote containing both the label and value, or null.",
         "Suggested label/value pairs by field: " + JSON.stringify(Object.fromEntries(matches)),
       ].join("\n")
       const images = await Promise.all(attachments.map(async page => {
@@ -156,10 +157,10 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
         ...images, { type: "text", text: text ? instruction + "\nEmbedded text from the same PDF:\n" + text : instruction },
       ] })], { signal: AbortSignal.timeout(480000), response_format: format })
       const raw = typeof answer.content === "string" ? answer.content : answer.content.map(part => part.type === "text" ? part.text : "").join("")
-      const { output, invalid } = parseImageFields(raw, req.schema, matches)
+      const { output, invalid } = parseImageFields(raw, req.schema, matches, text)
       return {
         output, modelText: raw, imageFields: true, modelId: config.model, provider: config.provider,
-        fieldWarning: invalid.length ? "Check the raw response for these numeric fields: " + invalid.join(", ") : undefined,
+        fieldWarning: invalid.length ? "Check the raw response for these unverified fields: " + invalid.join(", ") : undefined,
       }
     }
     const saved = req.savedReading

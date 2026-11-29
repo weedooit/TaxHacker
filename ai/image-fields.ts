@@ -1,3 +1,4 @@
+import { fieldsFromTranscription } from "./transcription-fields"
 import { z } from "zod"
 import { classifyInvoiceAmount, decimal } from "./ocr-invoice-totals"
 
@@ -35,23 +36,42 @@ export function matchPrintedFields(text: string, codes: string[]): FieldMatches 
     const top = ranked.filter(entry => entry.score === best)
     if (top.length && new Set(top.map(entry => entry.row.value)).size === 1) matches.set(code, top[0].row)
   }
+  // Use the same unambiguous document header and currency checks as transcription analysis.
+  const cells = text.split(/\r?\n/).flatMap(line => line.trim().split(/ {2,}/)).join("\n")
+  const headerFields = { numero_de_factur: "Invoice number", currencyCode: "Document currency" }
+  const header = fieldsFromTranscription(cells, { properties: headerFields })
+  for (const [code, label] of Object.entries(headerFields)) {
+    if (codes.includes(code) && header[code]) matches.set(code, { label, value: header[code] })
+  }
   return matches
+}
+
+// Some Settings prompts require a particular printed acronym (for example a local tax).
+function requiredLabel(prompt: string | undefined) {
+  return prompt?.match(/(?:explicitly (?:labelled|labeled|named))\s+["“]?([A-Z][A-Z0-9]{1,})\b/)?.[1]
 }
 
 function choice(property: string, schema: Record<string, unknown>) {
   return { type: "object", properties: { [property]: schema }, required: [property], additionalProperties: false }
 }
 
-export function imageFieldSchema(schema: unknown, matches: FieldMatches) {
+export function imageFieldSchema(schema: unknown, matches: FieldMatches, choices: Record<string, string[]> = {}) {
   const { properties } = definition.parse(schema)
   const scalar = Object.fromEntries(Object.entries(properties).filter(([, f]) => f.type !== "array").map(
     ([code, field]) => [code, { type: [field.type === "boolean" ? "boolean" : "string", "null"], description: field.description }]
   ))
   const fields: Record<string, unknown> = { ...scalar }
+  for (const [code, field] of Object.entries(properties)) {
+    if (choices[code]?.length) fields[code] = { enum: [...choices[code], null] }
+    else if (code === "issuedAt") fields[code] = { anyOf: [{ type: "string", pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }, { type: "null" }] }
+    else if (requiredLabel(field.description)) fields[code] = { anyOf: [
+      { type: "object", properties: { quote: { type: "string" }, value: { type: "string" } }, required: ["quote", "value"], additionalProperties: false }, { type: "null" },
+    ] }
+  }
   for (const [code, { label, value }] of matches) {
-    if (!Object.hasOwn(scalar, code) || properties[code].type === "boolean" || label === "other") continue
+    if (!Object.hasOwn(scalar, code) || properties[code].type === "boolean") continue
     fields[code] = { description: properties[code].description, anyOf: [
-      choice(label, { type: "string", enum: [value] }), choice("other", { type: "string" }), { type: "null" },
+      choice(label, { type: "string", enum: [value] }), { type: "null" },
     ] }
   }
   if (properties.items?.type === "array") {
@@ -63,7 +83,7 @@ export function imageFieldSchema(schema: unknown, matches: FieldMatches) {
   return { type: "object" as const, properties: fields, required: Object.keys(fields), additionalProperties: false }
 }
 
-export function parseImageFields(text: string, schema: unknown, matches: FieldMatches) {
+export function parseImageFields(text: string, schema: unknown, matches: FieldMatches, documentText = "") {
   const { properties } = definition.parse(schema)
   const values = z.record(z.unknown()).parse(JSON.parse(text))
   const invalid = new Set<string>()
@@ -89,13 +109,20 @@ export function parseImageFields(text: string, schema: unknown, matches: FieldMa
       continue
     }
     const pair = matches.get(code)
-    if (pair && value !== null && typeof value === "object") {
-      const record = z.record(z.string()).parse(value)
-      const keys = Object.keys(record)
-      if (keys.length !== 1 || !(keys[0] === "other" || (keys[0] === pair.label && record[keys[0]] === pair.value))) {
-        throw new Error("Invalid printed source returned for " + code)
-      }
-      value = record[keys[0]]
+    if (pair && value !== null) {
+      const record = z.record(z.string()).safeParse(value)
+      if (record.success && Object.keys(record.data).length === 1 && record.data[pair.label] === pair.value) {
+        value = pair.value
+      } else { invalid.add(code); value = null }
+    } else if (value !== null && requiredLabel(field.description)) {
+      const evidence = z.object({ quote: z.string(), value: z.string().min(1) }).safeParse(value)
+      const normalize = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase()
+      const label = requiredLabel(field.description)!
+      if (evidence.success && words(evidence.data.quote).includes(label.toLowerCase()) &&
+          normalize(evidence.data.quote).includes(normalize(evidence.data.value)) &&
+          (!documentText || normalize(documentText).includes(normalize(evidence.data.quote)))) {
+        value = evidence.data.value
+      } else { invalid.add(code); value = null }
     }
     entries.push([code, scalar(code, value)])
   }

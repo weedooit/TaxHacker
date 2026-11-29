@@ -193,6 +193,20 @@ it("lets the model confirm or decline printed pairs for new fields using the Set
   const props = invoke.mock.calls[0][1].response_format.schema.properties
   expect(props.rebate_printed.anyOf[0].properties.Rebate.enum).toEqual(["7,050"])
   expect(props.levy.anyOf).toBeUndefined()
-  expect(r.output).toEqual({ rebate_printed: "7,050", total: "290.520", deposit_printed: null, levy: null })
+  expect(r.output).toEqual({ rebate_printed: "7,050", total: null, deposit_printed: null, levy: null })
+  expect(r.fieldWarning).toContain("total")
   expect(r.modelText).toBe(answer)
+})
+
+it("discards an unsupported explicitly named charge and constrains Settings choices", async () => {
+  const value = '{"levy":{"quote":"Sales tax 10.00","value":"10.00"},"bucket":"transport"}'
+  invoke.mockResolvedValueOnce({ content: value })
+  const r = await requestLLM({ providers: [{ ...provider, imageFields: true }] }, {
+    prompt: "Return the fields", keepModelText: true, attachments: [{ contentType: "image/png", base64: "AA==" }],
+    schema: { properties: { levy: { type: "string", description: "Find the charge explicitly labelled ABC." }, bucket: { type: "string" } } },
+    fieldChoices: { bucket: ["personal", "transport"] }, loadDocumentText: async () => "Sales tax 10.00",
+  }, true)
+  expect(invoke.mock.calls[0][1].response_format.schema.properties.bucket.enum).toEqual(["personal", "transport", null])
+  expect(r.output).toEqual({ levy: null, bucket: "transport" })
+  expect(r.modelText).toBe(value)
 })
