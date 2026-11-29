@@ -46,7 +46,7 @@ export default function AnalyzeForm({
   const [reading, setReading] = useState(() => savedModelReading(file.metadata))
   const [selectedId, setSelectedId] = useState(() => {
     const previous = models?.find(model => model.id === reading?.providerId && model.model === reading?.model)
-    return previous && reading && readBlockDocument(reading.text) ? previous.id : ""
+    return previous && reading && (reading.imageFields || readBlockDocument(reading.text)) ? previous.id : ""
   })
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [analyzeStep, setAnalyzeStep] = useState<string>("")
@@ -103,7 +103,7 @@ export default function AnalyzeForm({
   )
   const [formData, setFormData] = useState(() => ({
     ...defaultFormState,
-    ...(fieldMap.merchant?.llm_prompt && !previousOutput.merchant && reading?.text
+    ...(fieldMap.merchant?.llm_prompt && !previousOutput.merchant && reading?.text && !reading.imageFields
       ? fieldsFromTranscription(reading.text, { properties: { merchant: {} } })
       : {}),
     ...Object.fromEntries(Object.entries(previousOutput).filter(([, v]) => v !== null && v !== undefined && v !== "")),

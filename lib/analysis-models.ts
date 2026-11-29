@@ -9,7 +9,7 @@ export function providerConfig(settings: Record<string, string>, id: string): LL
   if (!meta) return
   const custom = isCustomProvider(id)
   const format = settings[id + "_format"]
-  if (custom && format !== "chat" && format !== "ocr") return
+  if (custom && format !== "chat" && format !== "ocr" && format !== "vision_json") return
   return {
     id,
     provider: custom ? (format === "ocr" ? "multipart_ocr" : "openai_compatible") : id as LLMConfig["provider"],
@@ -17,6 +17,7 @@ export function providerConfig(settings: Record<string, string>, id: string): LL
     apiKey: settings[meta.apiKeyName] || "",
     baseUrl: meta.baseUrlName ? settings[meta.baseUrlName] || meta.defaultBaseUrl : undefined,
     custom,
+    imageFields: custom && format === "vision_json",
   }
 }
 

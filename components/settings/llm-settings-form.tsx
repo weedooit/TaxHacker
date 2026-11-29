@@ -270,6 +270,7 @@ function SortableProviderBlock({ id, settings, onRemove, providerKey, value, han
           <select name={id + "_format"} value={format} onChange={event => setFormat(event.target.value)}
             className="ml-2 rounded border px-2 py-1">
             <option value="chat">OpenAI-compatible chat</option>
+            <option value="vision_json">Image + Settings fields (llama.cpp JSON)</option>
             <option value="ocr">OCR (multipart /ocr)</option>
           </select>
         </label>

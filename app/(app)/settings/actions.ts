@@ -59,7 +59,7 @@ export async function saveSettingsAction(
       const format = field("_format"), key = field("_api_key")
       let url: URL
       try { url = new URL(baseUrl) } catch { return { success: false, error: "Enter a valid provider base URL" } }
-      if (!label || label.length > 80 || !model || model.length > 200 || !["ocr", "chat"].includes(format) ||
+      if (!label || label.length > 80 || !model || model.length > 200 || !["ocr", "chat", "vision_json"].includes(format) ||
           !["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
         return { success: false, error: "Check the custom provider name, model, API format and base URL" }
       }
@@ -93,7 +93,7 @@ export async function testModelConnection(id: string, draft: ProviderDraft) {
   const meta = providerMeta(id)
   if (!config.selfHosted.isEnabled || !meta) return { success: false, message: "Unknown provider." }
   if (!draft || ![draft.model, draft.baseUrl, draft.format, draft.apiKey].every(v => typeof v === "string") ||
-      !draft.model.trim() || draft.model.length > 200 || !["ocr", "chat"].includes(draft.format)) {
+      !draft.model.trim() || draft.model.length > 200 || !["ocr", "chat", "vision_json"].includes(draft.format)) {
     return { success: false, message: "Enter a model and a valid API format." }
   }
   const saved = await getSettings(user.id, true)

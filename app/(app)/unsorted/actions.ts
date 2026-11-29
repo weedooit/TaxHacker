@@ -2,7 +2,7 @@
 
 import { AnalysisResult, analyzeTransaction } from "@/ai/analyze"
 import { savedModelReading } from "@/lib/model-reading"
-import { loadAttachmentsForAI } from "@/ai/attachments"
+import { embeddedInvoiceText, loadAttachmentsForAI } from "@/ai/attachments"
 import { buildLLMPrompt } from "@/ai/prompt"
 import { promptedCustomFields } from "@/ai/prompt-fields"
 import { fieldsToJsonSchema } from "@/ai/schema"
@@ -79,7 +79,8 @@ export async function analyzeFileAction(
   const results = await analyzeTransaction(
     buildPrompt(), schema, () => loadAttachmentsForAI(user, ownedFile), ownedFile.id, user.id,
     selectedId, promptedCustomFields(fields), savedModelReading(ownedFile.metadata) ?? undefined,
-    codes => buildPrompt(fields.filter(field => codes.includes(field.code)))
+    codes => buildPrompt(fields.filter(field => codes.includes(field.code))),
+    () => embeddedInvoiceText(user, ownedFile)
   )
 
   if (results.data?.tokensUsed && results.data.tokensUsed > 0) {

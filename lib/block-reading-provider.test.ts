@@ -148,3 +148,51 @@ it("leaves distinct rate charges unresolved when there is no printed VAT total",
   expect(result.output.vat).toBeUndefined()
   expect(result.output.tva_imprimee).toBeUndefined()
 })
+
+it("uses Settings fields and page images together even when the same model already produced blocks", async () => {
+  const response = '{"booking":"D-82","vat":"0.000","total":"1 012,050","stamp":null}'
+  invoke.mockResolvedValueOnce({ content: response })
+  const load = async () => ({ filename: "page.png", contentType: "image/png", base64: "AA==" })
+  const result = await requestLLM({ providers: [{ ...provider, imageFields: true }] }, {
+    prompt: "Apply my field instructions", schema: { properties: {
+      booking: { type: "string", description: "Read the reference beside Booking" },
+      vat: { type: "number" }, total: { type: "number" }, stamp: { type: "string" },
+    } },
+    keepModelText: true, loadPages: async () => [load, load], loadDocumentText: async () => "Booking D-82",
+    savedReading: { model: "reader", providerId: "local", text: raw },
+  }, true)
+  expect(invoke).toHaveBeenCalledTimes(1)
+  const [messages, options] = invoke.mock.calls[0]
+  expect(messages[0].content).toContain("Apply my field instructions")
+  expect(messages[1].content.map((part: { type: string }) => part.type)).toEqual(["image_url", "image_url", "text"])
+  expect(messages[1].content[2].text).toContain("Booking D-82")
+  expect(options.response_format.schema.properties.booking.description).toBe("Read the reference beside Booking")
+  expect(result.output).toEqual({ booking: "D-82", vat: "0.000", total: "1012.050", stamp: null })
+  expect(result.modelText).toBe(response)
+})
+
+it("rejects incomplete image JSON without persisting a partial or reused reading", async () => {
+  invoke.mockResolvedValueOnce({ content: '{"total":"1.00"}' })
+  const r = await requestLLM({ providers: [{ ...provider, imageFields: true }] }, {
+    prompt: "Invoice fields", schema, keepModelText: true,
+    attachments: [{ contentType: "image/png", base64: "AA==" }],
+  }, true)
+  expect(r.error).toBeTruthy()
+  expect(r.modelText).toBeUndefined()
+})
+
+it("lets the model confirm or decline printed pairs for new fields using the Settings key", async () => {
+  const answer = '{"rebate_printed":{"Rebate":"7,050"},"total":{"other":"290.520"},"deposit_printed":null,"levy":null}'
+  invoke.mockResolvedValueOnce({ content: answer })
+  const r = await requestLLM({ providers: [{ ...provider, imageFields: true }] }, {
+    prompt: "Use the full gross amount. Deposits may be absent.", keepModelText: true,
+    schema: { properties: { rebate_printed: { type: "string" }, total: { type: "number" }, deposit_printed: { type: "string" }, levy: { type: "number" } } },
+    attachments: [{ contentType: "image/png", base64: "AA==" }],
+    loadDocumentText: async () => "Other table  Rebate.......... 7,050\nGross total: 289.520\nDeposit: 0.000\nLevy: 1.00\nLevy: 5.00",
+  }, true)
+  const props = invoke.mock.calls[0][1].response_format.schema.properties
+  expect(props.rebate_printed.anyOf[0].properties.Rebate.enum).toEqual(["7,050"])
+  expect(props.levy.anyOf).toBeUndefined()
+  expect(r.output).toEqual({ rebate_printed: "7,050", total: "290.520", deposit_printed: null, levy: null })
+  expect(r.modelText).toBe(answer)
+})

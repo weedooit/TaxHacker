@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-export type ModelReading = { model: string; providerId?: string; text: string; pages?: string[] }
+export type ModelReading = { model: string; providerId?: string; text: string; pages?: string[]; imageFields?: boolean }
 
 export function savedModelReading(metadata: unknown): ModelReading | null {
   if (!metadata || typeof metadata !== "object" || !("modelReading" in metadata)) return null
@@ -10,7 +10,7 @@ export function savedModelReading(metadata: unknown): ModelReading | null {
   const pages = "pages" in reading && Array.isArray(reading.pages) && reading.pages.every((p) => typeof p === "string")
     ? reading.pages as string[] : undefined
   const providerId = "providerId" in reading && typeof reading.providerId === "string" ? reading.providerId : undefined
-  return { model: reading.model, providerId, text: reading.text, pages }
+  return { model: reading.model, providerId, text: reading.text, pages, imageFields: "imageFields" in reading && reading.imageFields === true }
 }
 
 const documentSchema = z.object({

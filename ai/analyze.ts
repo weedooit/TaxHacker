@@ -6,12 +6,13 @@ import { selectAnalysisProviders } from "@/lib/analysis-models"
 import { getSettings } from "@/models/settings"
 import { prisma } from "@/lib/db"
 import type { ModelReading } from "@/lib/model-reading"
+import type { ImageFieldValues } from "./image-fields"
 import type { PromptField } from "./prompt-fields"
 import type { InvoicePage } from "./attachments"
 import { requestLLM } from "./providers/llmProvider"
 
 export type AnalysisResult = {
-  output: Record<string, string>
+  output: ImageFieldValues
   tokensUsed: number
   fieldWarning?: string
   reading?: ModelReading
@@ -26,7 +27,8 @@ export async function analyzeTransaction(
   selectedId?: string,
   promptFields: PromptField[] = [],
   savedReading?: ModelReading,
-  promptForFields?: (codes: string[]) => string
+  promptForFields?: (codes: string[]) => string,
+  loadDocumentText?: () => Promise<string>
 ): Promise<ActionState<AnalysisResult>> {
   const settings = await getSettings(userId, true)
 
@@ -39,6 +41,7 @@ export async function analyzeTransaction(
       loadPages: () => pages ??= loadPages(),
       savedReading,
       promptForFields,
+      loadDocumentText,
       keepModelText: true,
       promptFields,
     }, selectedId !== undefined)
@@ -51,7 +54,7 @@ export async function analyzeTransaction(
     const tokensUsed = response.tokensUsed || 0
 
     const reading = typeof response.modelText === "string" && response.modelId
-      ? { model: response.modelId, providerId: response.providerId, text: response.modelText, pages: response.pages }
+      ? { model: response.modelId, providerId: response.providerId, text: response.modelText, pages: response.pages, imageFields: response.imageFields }
       : undefined
     if (reading) {
       await saveModelReading(fileId, userId, reading, Object.keys(result).length ? result : undefined, selectedId !== undefined)
@@ -64,6 +67,7 @@ export async function analyzeTransaction(
       data: {
         output: result,
         tokensUsed: tokensUsed,
+        fieldWarning: response.fieldWarning,
         reading,
       },
     }
@@ -76,7 +80,7 @@ export async function analyzeTransaction(
   }
 }
 
-async function saveModelReading(id: string, userId: string, reading: ModelReading, fields?: Record<string, string>, replaceFields = false) {
+async function saveModelReading(id: string, userId: string, reading: ModelReading, fields?: ImageFieldValues, replaceFields = false) {
   // Update the transcription and any extracted fields together, preserving unrelated upload metadata.
   await prisma.$executeRaw`
     UPDATE "files" SET metadata = CASE
