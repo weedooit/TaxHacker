@@ -201,3 +201,26 @@ describe("unlabelled issuer letterheads", () => {
     ]) expect(extract(text)).toBeUndefined()
   })
 })
+
+it("reads adjacent summary values with their currency and skips entire columns of charges", () => {
+  const raw = "Invoice 0073\nGST\n17.35\n10.90\n\nSUBTOTAL\n28.25\nGST\n0.00\nTOTAL CAD\n28.25\nSettlement USD"
+  expect(fieldsFromTranscription(raw, schema)).toMatchObject({
+    currencyCode: "CAD", tva_imprimee: "0.00", vat: "0.00", ttc_imprime: "28.25", total: "28.25", text: raw,
+  })
+  expect(fieldsFromTranscription("Invoice 0073\nGST\n17.35\n10.90", schema).vat).toBeUndefined()
+  expect(fieldsFromTranscription("Invoice 0073\nGST\n\n10.90", schema).vat).toBeUndefined()
+  expect(fieldsFromTranscription("Invoice 0073\nDeposit\n1.00\nNet payable EUR\n8.99", schema).total).toBeUndefined()
+})
+
+it("checks a structured stamp prediction against the printed label independently of the predicted field", () => {
+  const parse = (record: Record<string, unknown>) => invoiceFieldsFromModelText(JSON.stringify(record), schema)
+  expect(parse({ text: "Invoice 17\nAirport fee 5.00", timbre_imprime: "Airport fee" }).timbre_imprime).toBeUndefined()
+  expect(parse({ fiscal_timbre: "5.00", timbre_imprime: "5.00" }).timbre_imprime).toBeUndefined()
+  expect(parse({ text: "Invoice 17\nStamp duty 0.000", timbre_imprime: "Airport fee" }).timbre_imprime).toBe("0.000")
+  expect(parse({ "Fiscal stamp": "1,250", timbre_imprime: "1.25" }).timbre_imprime).toBe("1,250")
+  const stampOnly = { properties: { timbre_imprime: {} } }
+  const predictions = { Invoice: "17", timbre_imprime: "7.50", fiscal_timbre: "7.50" }
+  expect(invoiceFieldsFromModelText(JSON.stringify(predictions), stampOnly)).toEqual({})
+  const broken = 'Invoice 17\n"fiscal_timbre": "7.50",'
+  expect(invoiceFieldsFromModelText(broken, stampOnly)).toEqual({})
+})

@@ -89,3 +89,48 @@ describe("custom fields from a saved transcription", () => {
     expect(result).toEqual({ output: {}, unavailable: true })
   })
 })
+
+it("verifies a printed number from the prompted labels with its leading zeros and separators", async () => {
+  const field = { code: "shipment", type: "string", llm_prompt: "Copy the BOL number with its separators." }
+  const raw = "Invoice 5028\nMBOL\n001244\nHBOL\n00-1244"
+  const result = await extract(raw, [field], async (instructions, message) => {
+    expect(instructions).toContain("Check whether")
+    expect(message).toContain("HBOL\n00-1244")
+    expect(message).toContain(field.llm_prompt)
+    expect(message).toContain("Proposed answer: 00-1244")
+    return '{"supported":true}'
+  })
+  expect(result.output).toEqual({ shipment: "00-1244" })
+})
+
+it("rejects a heading or an unrelated invoice number when the prompted labels have different values", async () => {
+  const field = { code: "shipment", type: "string", llm_prompt: "Read the BOL number, or null if ambiguous." }
+  const raw = "Invoice 5028\nMBOL\n1244\nHBOL\n56-98"
+  for (const wrong of ["HBOL", "5028"]) {
+    const result = await extractPromptFields(raw, [field], async () => JSON.stringify({ shipment: wrong }))
+    expect(result.output).toEqual({})
+  }
+})
+
+it("requires a uniquely labelled monetary amount for the printed fiscal stamp", async () => {
+  const field = { code: "timbre_imprime", type: "string", llm_prompt: "Copy the explicitly labelled stamp duty amount." }
+  for (const raw of [
+    "Invoice 100\nHandling fee 7.50\nGST 0.00",
+    "Stamp duty\nHandling fee 7.50",
+    "Stamp duty\n7.50\n2.50",
+    "Stamp duty 7.50\nStamp duty 2.50",
+    "Stamp duty EUR 7.50\nStamp duty CAD 7.50",
+    JSON.stringify({ timbre_imprime: "7.50", fiscal_timbre: "7.50", text: "Handling fee 7.50" }),
+    JSON.stringify({ timbre_imprime: "7.50", fiscal_timbre: "7.50" }),
+  ]) {
+    const result = await extract(raw, [field], async () => { throw Error("Missing evidence should skip inference") })
+    expect(result).toEqual({ output: {}, unavailable: false })
+  }
+  const doc = "Invoice 100\nHandling fee 7.50\nDroit de timbre\n-1,250 TND"
+  for (const proposed of ["Handling fee", "7.50", "-1.25", "-1,250"]) {
+    const result = await extractPromptFields(doc, [field], async () => JSON.stringify({ timbre_imprime: proposed }))
+    expect(result.output).toEqual(proposed === "-1,250" ? { timbre_imprime: proposed } : {})
+  }
+  expect((await extractPromptFields("Fiscal stamp 0.00", [field], async () => '{"timbre_imprime":"0.00"}')).output)
+    .toEqual({ timbre_imprime: "0.00" })
+})

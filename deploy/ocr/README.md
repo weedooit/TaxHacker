@@ -11,3 +11,7 @@ To build from a checkout on an isolated builder, run from the repository root:
 ```sh
 OCR_IMAGE_TAG=$(git rev-parse HEAD) docker compose -f deploy/ocr/compose.yaml build --builder weedoo-ocr-vps1 --push image
 ```
+
+## Reuse a saved document reading
+
+In Unsorted, Analyze with AI selects the active reader that produced the saved OCR blocks. It reuses complete blocks from that connection, keeps printed amounts at their original precision, and sends the remaining field prompts together in one text request. A different model receives the original document. Compare the request count in 9Router Usage before and after the second click.

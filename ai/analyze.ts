@@ -20,20 +20,25 @@ export type AnalysisResult = {
 export async function analyzeTransaction(
   prompt: string,
   schema: Record<string, unknown>,
-  invoicePages: InvoicePage[],
+  loadPages: () => Promise<InvoicePage[]>,
   fileId: string,
   userId: string,
   selectedId?: string,
-  promptFields: PromptField[] = []
+  promptFields: PromptField[] = [],
+  savedReading?: ModelReading,
+  promptForFields?: (codes: string[]) => string
 ): Promise<ActionState<AnalysisResult>> {
   const settings = await getSettings(userId, true)
 
   try {
     const providers = selectAnalysisProviders(settings, selectedId)
+    let pages: Promise<InvoicePage[]> | undefined
     const response = await requestLLM({ providers }, {
       prompt,
       schema,
-      invoicePages,
+      loadPages: () => pages ??= loadPages(),
+      savedReading,
+      promptForFields,
       keepModelText: true,
       promptFields,
     }, selectedId !== undefined)

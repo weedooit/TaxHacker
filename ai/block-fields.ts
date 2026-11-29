@@ -1,0 +1,89 @@
+import type { readBlockDocument } from "../lib/model-reading"
+import { DomUtils, parseDocument } from "htmlparser2"
+import { z } from "zod"
+import { fieldsFromTranscription, printedStampCode, printedStampInReading } from "./transcription-fields"
+import { asksForIdentifier, supportedValue } from "./prompt-fields"
+
+type Document = NonNullable<ReturnType<typeof readBlockDocument>>
+const fieldsSchema = z.record(z.object({ type: z.string(), description: z.string().optional() }).passthrough())
+const answerSchema = z.object({ value: z.union([z.string(), z.boolean()]), block: z.number().int().nonnegative(), quote: z.string().trim().min(1) })
+const normalize = (text: string) => text.replace(/<\/?(?:tr|td|th|table|tbody|thead|br)\b[^>]*>/gi, " ").replace(/\s+/g, " ").trim()
+
+// The SDK represents tables as HTML. Tie an identifier to its actual column,
+// even if the reader repeats the entire row as the proposed answer.
+function identifierColumn(table: string, instruction: string) {
+  const labels = new Set(instruction.match(/\b[A-Z]{2,}\b/g))
+  if (!labels.size) return
+  const rows = DomUtils.findAll(el => el.name === "tr", parseDocument(table).children)
+  const grid = rows.map(row => DomUtils.getChildren(row).filter((cell) =>
+    "name" in cell && (cell.name === "td" || cell.name === "th")
+  ))
+  if (!grid.length || grid.some(row => row.length !== grid[0].length || row.some(cell =>
+    "attribs" in cell && (Number(cell.attribs.colspan || 1) !== 1 || Number(cell.attribs.rowspan || 1) !== 1)
+  ))) return
+  const columns = grid[0].map((cell, i) => labels.has(DomUtils.textContent(cell).trim()) ? i : -1).filter(i => i >= 0)
+  if (columns.length !== 1) return
+  return grid.slice(1).map(row => DomUtils.textContent(row[columns[0]]).trim()).filter(Boolean)
+}
+
+export async function fieldsFromBlocks(
+  document: Document, schema: Record<string, unknown> | undefined,
+  call: (codes: string[], data: string) => Promise<string>
+) {
+  const output = fieldsFromTranscription(document.text, schema)
+  const properties = fieldsSchema.parse(schema?.properties ?? {})
+  if (properties.text) output.text = document.text
+  const remaining = Object.entries(properties).filter(([code, field]) =>
+    field.description?.trim() && ["string", "number", "boolean"].includes(field.type) && !Object.hasOwn(output, code)
+  )
+  if (!remaining.length) return { output }
+  const blocks = document.blocks.map((b, block) => ({ block, ...b }))
+  const warning = "Some fields could not be verified against the OCR blocks. Review the original model output."
+  try {
+    const response = await call(remaining.map(([code]) => code), JSON.stringify(blocks))
+    const answers = z.record(z.unknown()).parse(JSON.parse(response.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")))
+    let incomplete = false
+    for (const [code, field] of remaining) {
+      const entry = answers[code]
+      if (entry === null) continue
+      // Compatible endpoints may return a plain value. Accept it only if the
+      // original block independently contains it and identifies its context.
+      const candidate = answerSchema.safeParse(entry)
+      const literal = typeof entry === "string" && entry.trim() ? normalize(entry) : undefined
+      const matches = literal ? blocks.filter(b => normalize(b.content).includes(literal)) : []
+      const source = candidate.success ? blocks[candidate.data.block] : matches.length === 1 ? matches[0] : undefined
+      if (!source) {
+        incomplete = true
+        continue
+      }
+      const evidence = candidate.success ? normalize(candidate.data.quote) : normalize(source.content)
+      if (!evidence || !normalize(source.content).includes(evidence)) {
+        incomplete = true
+        continue
+      }
+      let value = candidate.success ? candidate.data.value : literal
+      const promptField = { code, type: field.type, llm_prompt: field.description ?? null }
+      if (source.label === "table" && asksForIdentifier(promptField) && typeof value === "string") {
+        const column = identifierColumn(source.content, field.description ?? "")
+        if (column) {
+          const proposed = value
+          const hits = [...new Set(column.filter(id => proposed === id || proposed.startsWith(id + " ")))]
+          if (hits.length !== 1) continue
+          value = hits[0]
+        } else if (/\s/.test(value)) continue
+      }
+      // A freight reference does not identify the invoice, even if both occur on this page.
+      if (code === "numero_de_factur" && !/(?:facture|invoice|avoir|credit note|فاتورة)/iu.test(evidence)) continue
+      if ((code === printedStampCode || code === "fiscal_timbre") && value !== printedStampInReading(document.text)) continue
+      if (code === "fodec_imprime" && !/\bFODEC\b/i.test(evidence)) continue
+      if ((code === "vat_rate" || code === "taux_tva_imprime") && !/[%٪]/u.test(evidence)) continue
+      if (code === "issuedAt" && (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))) continue
+      if (typeof value === "string" && /\d/.test(value) && !normalize(value).includes(" ") && !evidence.includes(value) && code !== "issuedAt") continue
+      const checked = supportedValue(promptField, value, evidence)
+      if (checked !== undefined) output[code] = checked
+    }
+    return { output, fieldWarning: incomplete ? warning : undefined }
+  } catch {
+    return { output, fieldWarning: warning }
+  }
+}

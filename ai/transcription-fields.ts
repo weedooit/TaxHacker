@@ -28,6 +28,7 @@ const threePlaces = ["TND", "KWD", "BHD"]
 // Read only complete scalar pairs on one line. Never repair or rewrite the saved response.
 function labelLine(line: string) {
   const pair = line.match(/"([^"\\]+)"\s*:\s*"([^"\\]+)"\s*,?\s*$/)
+  if (pair && fieldCodes.stamp.includes(pair[1])) return ""
   if (pair) return pair[1].replace(/_/g, " ") + " " + pair[2]
   return line
     .trim()
@@ -63,17 +64,22 @@ function amountLine(line: string): Amount | undefined {
     /^(.+?)[\s:=]+([+-]?(?:\d{1,3}(?:[ '\u00a0\u202f’]\d{3})+|\d+)(?:[.,]\d+)*)(?:\s+([A-Z]{2,3}))?$/
   )
   if (!m || (m[3] && m[3].match(units)?.[0] !== m[3])) return
-  const key = fold(m[1]).replace(/[\s.:_-]/g, "")
-  const value = { printed: m[2], unit: m[3] && normalizeUnit(m[3]), rank: 1 }
+  const lastWord = m[1].split(/\s+/).at(-1)!
+  const prefixUnit = lastWord.match(units)?.[0] === lastWord ? normalizeUnit(lastWord) : undefined
+  const suffixUnit = m[3] && normalizeUnit(m[3])
+  if (prefixUnit && suffixUnit && prefixUnit !== suffixUnit) return
+  const labelText = prefixUnit ? m[1].slice(0, -lastWord.length).trimEnd() : m[1]
+  const key = fold(labelText).replace(/[\s.:_-]/g, "")
+  const value = { printed: m[2], unit: suffixUnit || prefixUnit, rank: 1 }
   if (/^(?:totalht(?:axe)?|totalhorstaxes?|montantht|totalexcl(?:uding)?tax|subtotal)$/.test(key))
     return { ...value, kind: "net" }
-  if (/^(?:(?:droitde)?timbre(?:fiscal)?|fiscaltimbre|stampduty|fiscalstamp)$/.test(key))
+  if (/^(?:(?:droits?de)?timbre(?:fiscal)?|fiscaltimbre|stampduty|fiscalstamp)$/.test(key))
     return { ...value, kind: "stamp" }
   if (/^(?:total|montant)?fodec$/.test(key)) return { ...value, kind: "fodec" }
   if (/^(?:montant)?netttc$/.test(key)) return { ...value, kind: "gross", rank: 1 }
-  const label = classifyInvoiceAmount(m[1])
+  const label = classifyInvoiceAmount(labelText)
   if (label?.field === "vat") {
-    const rate = m[1].match(/\d+(?:[.,]\d+)?\s*%/)?.[0]
+    const rate = labelText.match(/\d+(?:[.,]\d+)?\s*%/)?.[0]
     // A bare VAT label followed by a long digit string in the letterhead can be a registration number.
     if (label.priority === 1 && !rate && !value.unit && /^\d{7,}$/.test(value.printed)) return
     return { ...value, kind: "vat", rank: label.priority, rate }
@@ -84,6 +90,17 @@ function amountLine(line: string): Amount | undefined {
     const rank = key === "total" ? 2 : label.priority >= 3 ? label.priority : 1
     return { ...value, kind: "gross", rank, payable }
   }
+}
+
+const scalarLine = /^(?:[A-Z]{2,3}\s+)?[+-]?\d[\d., '’\u00a0\u202f]*(?:\s+[A-Z]{2,3})?$/
+
+function transcribedAmounts(lines: string[]) {
+  // A run of amounts under one heading is a table column, not a single labelled amount.
+  return lines.map((line, i) => {
+    const inline = amountLine(line)
+    if (inline || !line || !scalarLine.test(lines[i + 1] ?? "") || scalarLine.test(lines[i + 2] ?? "")) return inline
+    return amountLine(line + " " + lines[i + 1])
+  }).filter((a) => a !== undefined)
 }
 
 function invoiceCurrency(text: string, amounts: Amount[]) {
@@ -129,6 +146,23 @@ const fieldCodes: Record<AmountKind, [string, string?]> = {
   gross: ["ttc_imprime", "total"],
   stamp: ["timbre_imprime", "fiscal_timbre"],
   fodec: ["fodec_imprime"],
+}
+
+export const [printedStampCode] = fieldCodes.stamp
+
+function printedLabelText(record: Record<string, unknown>) {
+  // Schema keys are predictions. Only independent printed labels can attest to the stamp.
+  return Object.entries(record).flatMap(([key, value]) =>
+    !fieldCodes.stamp.includes(key) && typeof value === "string" ? [key + " " + value] : []
+  ).join("\n")
+}
+
+export function printedStampInReading(raw: string, structured?: Record<string, unknown>) {
+  const source = !structured ? raw : typeof structured.text === "string" && structured.text.trim()
+    ? structured.text : printedLabelText(structured)
+  const stamps = transcribedAmounts(source.split(/\r?\n/).map(labelLine)).filter((amount) => amount.kind === "stamp")
+  if (new Set(stamps.flatMap(({ unit }) => unit ? [unit] : [])).size > 1) return
+  return unique(stamps.map(({ printed }) => printed))
 }
 
 function invoiceMerchant(lines: string[]) {
@@ -183,11 +217,11 @@ export function fieldsFromTranscription(text: string, schema?: Record<string, un
   set("issuedAt", unique(dates))
   set("merchant", invoiceMerchant(lines))
 
-  const allAmounts = lines.map(amountLine).filter((a) => a !== undefined)
+  const allAmounts = transcribedAmounts(lines)
   const summaryStart = allAmounts.findIndex((a) => a.kind !== "gross")
-  const hasPayment = lines.some((line) =>
+  const hasPayment = lines.some((line, i) =>
     /^(?:acompte|avance payée|montant (?:déjà )?payé|deposit|amount paid|payment received)\s*[:=]?\s*[+-]?\d/i.test(
-      line
+      scalarLine.test(lines[i + 1] ?? "") ? line + " " + lines[i + 1] : line
     )
   )
   const stampIndex = allAmounts.findIndex((a) => a.kind === "stamp" && /[1-9]/.test(a.printed))
@@ -245,6 +279,11 @@ export function invoiceFieldsFromModelText(text: string, schema?: Record<string,
   const allowed = schema?.properties
   if (!allowed || typeof allowed !== "object") return parsed
   const structured = Object.fromEntries(Object.entries(parsed).filter(([key]) => Object.hasOwn(allowed, key)))
+  if (Object.hasOwn(structured, printedStampCode)) {
+    const stamp = printedStampInReading(text, parsed)
+    if (stamp === undefined) delete structured[printedStampCode]
+    else structured[printedStampCode] = stamp
+  }
   if (typeof structured.text === "string" && structured.text.trim()) {
     const extracted = fieldsFromTranscription(structured.text, schema)
     if (typeof structured.merchant === "string" && structured.merchant.trim()) delete extracted.merchant
@@ -252,10 +291,7 @@ export function invoiceFieldsFromModelText(text: string, schema?: Record<string,
   }
   if (Object.keys(structured).length) return structured
   // Some vision models return a dictionary of printed labels instead of the requested field codes.
-  const labels = Object.entries(parsed).flatMap(([key, value]) =>
-    typeof value === "string" ? [key + " " + value] : []
-  )
-  const fields = fieldsFromTranscription(labels.join("\n"), schema)
+  const fields = fieldsFromTranscription(printedLabelText(parsed), schema)
   if (Object.hasOwn(fields, "text")) fields.text = text
   return fields
 }

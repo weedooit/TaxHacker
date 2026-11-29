@@ -23,7 +23,7 @@ import type { Transaction } from "@/types/transaction"
 import { deleteTransactionAction } from "@/app/(app)/transactions/actions"
 import type { AnalysisModelOption } from "@/lib/analysis-models"
 import { fieldsFromTranscription } from "@/ai/transcription-fields"
-import { savedModelReading } from "@/lib/model-reading"
+import { readBlockDocument, savedModelReading } from "@/lib/model-reading"
 
 export default function AnalyzeForm({
   file,
@@ -43,8 +43,11 @@ export default function AnalyzeForm({
   models?: AnalysisModelOption[]
 }) {
   const { showNotification } = useNotification()
-  const [selectedId, setSelectedId] = useState("")
   const [reading, setReading] = useState(() => savedModelReading(file.metadata))
+  const [selectedId, setSelectedId] = useState(() => {
+    const previous = models?.find(model => model.id === reading?.providerId && model.model === reading?.model)
+    return previous && reading && readBlockDocument(reading.text) ? previous.id : ""
+  })
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [analyzeStep, setAnalyzeStep] = useState<string>("")
   const [analyzeError, setAnalyzeError] = useState<string>("")

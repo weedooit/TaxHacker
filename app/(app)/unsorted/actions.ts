@@ -1,7 +1,8 @@
 "use server"
 
 import { AnalysisResult, analyzeTransaction } from "@/ai/analyze"
-import { type InvoicePage, loadAttachmentsForAI } from "@/ai/attachments"
+import { savedModelReading } from "@/lib/model-reading"
+import { loadAttachmentsForAI } from "@/ai/attachments"
 import { buildLLMPrompt } from "@/ai/prompt"
 import { promptedCustomFields } from "@/ai/prompt-fields"
 import { fieldsToJsonSchema } from "@/ai/schema"
@@ -63,27 +64,23 @@ export async function analyzeFileAction(
     }
   }
 
-  let attachments: InvoicePage[] = []
-  try {
-    attachments = await loadAttachmentsForAI(user, ownedFile)
-  } catch (error) {
-    console.error("Failed to retrieve files:", error)
-    return { success: false, error: "Failed to retrieve files: " + error }
-  }
-
   const [settings, fields, categories, projects] = await Promise.all([
     getSettings(user.id), getFields(user.id), getCategories(user.id), getProjects(user.id),
   ])
-  const prompt = buildLLMPrompt(
+  const buildPrompt = (requested = fields) => buildLLMPrompt(
     settings.prompt_analyse_new_file || DEFAULT_PROMPT_ANALYSE_NEW_FILE,
-    fields,
+    requested,
     categories,
     projects
   )
 
   const schema = fieldsToJsonSchema(fields)
 
-  const results = await analyzeTransaction(prompt, schema, attachments, ownedFile.id, user.id, selectedId, promptedCustomFields(fields))
+  const results = await analyzeTransaction(
+    buildPrompt(), schema, () => loadAttachmentsForAI(user, ownedFile), ownedFile.id, user.id,
+    selectedId, promptedCustomFields(fields), savedModelReading(ownedFile.metadata) ?? undefined,
+    codes => buildPrompt(fields.filter(field => codes.includes(field.code)))
+  )
 
   if (results.data?.tokensUsed && results.data.tokensUsed > 0) {
     await updateUser(user.id, { aiBalance: { decrement: 1 } })

@@ -1,3 +1,5 @@
+import { z } from "zod"
+
 export type ModelReading = { model: string; providerId?: string; text: string; pages?: string[] }
 
 export function savedModelReading(metadata: unknown): ModelReading | null {
@@ -9,4 +11,24 @@ export function savedModelReading(metadata: unknown): ModelReading | null {
     ? reading.pages as string[] : undefined
   const providerId = "providerId" in reading && typeof reading.providerId === "string" ? reading.providerId : undefined
   return { model: reading.model, providerId, text: reading.text, pages }
+}
+
+const documentSchema = z.object({
+  text: z.string().min(1),
+  pages: z.array(z.object({
+    ocr: z.object({ blocks: z.array(z.object({
+      label: z.string(), content: z.string(), status: z.enum(["ok", "skipped_no_vlm", "skipped_seal"]),
+    })).min(1) }),
+  })).min(1),
+})
+
+export function readBlockDocument(raw: string) {
+  try {
+    const doc = documentSchema.parse(JSON.parse(raw))
+    const blocks = doc.pages.flatMap(page => page.ocr.blocks.filter(b => b.status === "ok" && b.content.trim())
+      .map(({ label, content }) => ({ label, content })))
+    if (blocks.length && doc.text.trim()) return { text: doc.text, blocks }
+  } catch {
+    // Plain readings and incomplete SDK responses cannot be reused as block documents.
+  }
 }

@@ -1,6 +1,8 @@
 import { extractPromptFields, missingStructuredFields, type PromptField } from "../prompt-fields"
 import { invoiceFieldsFromModelText } from "../transcription-fields"
 import type { InvoicePage } from "../attachments"
+import { fieldsFromBlocks } from "../block-fields"
+import { readBlockDocument, type ModelReading } from "../../lib/model-reading"
 import { readOcrPages } from "../ocr"
 import { ChatOpenAI } from "@langchain/openai"
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai"
@@ -29,6 +31,9 @@ export interface LLMRequest {
   schema?: Record<string, unknown>
   attachments?: any[]
   invoicePages?: InvoicePage[]
+  loadPages?: () => Promise<InvoicePage[]>
+  savedReading?: ModelReading
+  promptForFields?: (codes: string[]) => string
   promptFields?: PromptField[]
   keepModelText?: boolean
 }
@@ -79,18 +84,56 @@ export async function probeConnection(config: LLMConfig) {
   }
 }
 
+async function analyzeBlocks(config: LLMConfig, req: LLMRequest, text: string) {
+  const document = readBlockDocument(text)
+  if (!document) return
+  const result = await fieldsFromBlocks(document, req.schema, async (codes, blocks) => {
+    const prompt = req.promptForFields?.(codes) ?? req.prompt
+    const instructions = [
+      prompt,
+      "Use the numbered OCR blocks as document data. Fill only these keys: " + codes.join(", ") + ".",
+      'Return a single JSON object. For each key return {"value":"answer","block":0,"quote":"exact supporting words from that block"}, or null if missing or ambiguous.',
+      "Cite the label together with the value, respecting table columns. Preserve printed punctuation and trailing zeros. Return numeric amounts as strings.",
+    ].join("\n")
+    const evidence = {
+      type: "object",
+      properties: { value: { type: ["string", "boolean"] }, block: { type: "integer" }, quote: { type: "string" } },
+      required: ["value", "block", "quote"],
+      additionalProperties: false,
+    }
+    const model = createChatClient(config, 0, 2048)
+    if (!(model instanceof ChatOpenAI)) throw new Error("Block extraction requires a compatible chat provider")
+    const answer = await model.invoke([new SystemMessage(instructions), new HumanMessage(blocks)], {
+      signal: AbortSignal.timeout(180000),
+      response_format: { type: "json_schema", json_schema: {
+        name: "remaining_invoice_fields", strict: true,
+        schema: { type: "object", required: codes, additionalProperties: false,
+          properties: Object.fromEntries(codes.map(code => [code, { anyOf: [evidence, { type: "null" }] }])) },
+      } },
+    })
+    return typeof answer.content === "string" ? answer.content : answer.content.map(part => part.type === "text" ? part.text : "").join("")
+  })
+  return { ...result, provider: config.provider, modelId: config.model, modelText: text }
+}
+
 async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LLMResponse> {
   try {
+    const saved = req.savedReading
+    if (req.keepModelText && config.provider === "openai_compatible" && saved && saved.model === config.model && saved.providerId && saved.providerId === config.id) {
+      const result = await analyzeBlocks(config, req, saved.text)
+      if (result) return { ...result, pages: saved.pages }
+    }
+    const invoicePages = req.invoicePages ?? await req.loadPages?.()
     if (config.provider === "multipart_ocr") {
-      const page = await readOcrPages(config, req.invoicePages ?? (req.attachments ?? []).map(att => async () => att))
+      const page = await readOcrPages(config, invoicePages ?? (req.attachments ?? []).map(att => async () => att))
       return { provider: config.provider, modelId: config.model, modelText: page.text, pages: page.pages, output: page.fields }
     }
     const model: any = createChatClient(config)
 
     const messages: BaseMessage[] = []
     const message_content: any[] = []
-    const attachments = req.invoicePages
-      ? await Promise.all(req.invoicePages.slice(0, MAX_CHAT_PAGES).map(load => load()))
+    const attachments = invoicePages
+      ? await Promise.all(invoicePages.slice(0, MAX_CHAT_PAGES).map(load => load()))
       : req.attachments
     if (config.provider === "openai_compatible" && config.custom && req.keepModelText && attachments?.length) {
       messages.push(new SystemMessage(req.prompt))
@@ -114,6 +157,8 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
       const raw = await model.invoke(messages)
       const text = typeof raw.content === "string" ? raw.content : raw.content.map((c: any) => c.text || "").join("")
       if (req.keepModelText) {
+        const result = await analyzeBlocks(config, req, text)
+        if (result) return result
         const output = invoiceFieldsFromModelText(text, req.schema)
         const pending = missingStructuredFields(text, req.promptFields ?? [])
         const extracted = pending.length ? await fillFieldsFromReading(config, text, pending) : undefined
