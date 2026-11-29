@@ -1,7 +1,7 @@
 import type { readBlockDocument } from "../lib/model-reading"
 import { DomUtils, parseDocument } from "htmlparser2"
 import { z } from "zod"
-import { fieldsFromTranscription, printedStampCode, printedStampInReading } from "./transcription-fields"
+import { fieldsFromTotalsTables, fieldsFromTranscription, printedStampCode, printedStampInReading } from "./transcription-fields"
 import { asksForIdentifier, supportedValue } from "./prompt-fields"
 
 type Document = NonNullable<ReturnType<typeof readBlockDocument>>
@@ -9,15 +9,28 @@ const fieldsSchema = z.record(z.object({ type: z.string(), description: z.string
 const answerSchema = z.object({ value: z.union([z.string(), z.boolean()]), block: z.number().int().nonnegative(), quote: z.string().trim().min(1) })
 const normalize = (text: string) => text.replace(/<\/?(?:tr|td|th|table|tbody|thead|br)\b[^>]*>/gi, " ").replace(/\s+/g, " ").trim()
 
+function tableRows(table: string) {
+  return DomUtils.findAll(el => el.name === "tr", parseDocument(table).children).map(row =>
+    DomUtils.getChildren(row).filter(cell => "name" in cell && (cell.name === "td" || cell.name === "th"))
+  )
+}
+
+function monetaryRows(table: string) {
+  return tableRows(table).map(row => {
+    // A note spanning several rows can sit alongside the totals panel.
+    const cells = row.filter(cell => !("attribs" in cell) || Number(cell.attribs.rowspan || 1) === 1)
+      .map(cell => DomUtils.textContent(cell).replace(/\s+/g, " ").trim()).filter(Boolean)
+    if (cells.length > 2 && !(cells.length === 3 && cells.slice(1).some(cell => /^[A-Z]{2,3}$/.test(cell)))) return ""
+    return cells.join(" ")
+  })
+}
+
 // The SDK represents tables as HTML. Tie an identifier to its actual column,
 // even if the reader repeats the entire row as the proposed answer.
 function identifierColumn(table: string, instruction: string) {
   const labels = new Set(instruction.match(/\b[A-Z]{2,}\b/g))
   if (!labels.size) return
-  const rows = DomUtils.findAll(el => el.name === "tr", parseDocument(table).children)
-  const grid = rows.map(row => DomUtils.getChildren(row).filter((cell) =>
-    "name" in cell && (cell.name === "td" || cell.name === "th")
-  ))
+  const grid = tableRows(table)
   if (!grid.length || grid.some(row => row.length !== grid[0].length || row.some(cell =>
     "attribs" in cell && (Number(cell.attribs.colspan || 1) !== 1 || Number(cell.attribs.rowspan || 1) !== 1)
   ))) return
@@ -31,6 +44,11 @@ export async function fieldsFromBlocks(
   call: (codes: string[], data: string) => Promise<string>
 ) {
   const output = fieldsFromTranscription(document.text, schema)
+  const tables = document.blocks.filter(block => block.label === "table").map(block => monetaryRows(block.content))
+  const summary = fieldsFromTotalsTables(tables, schema)
+  for (const [key, value] of Object.entries(summary)) {
+    if (!(key in output) || key === "vat" || key === "tva_imprimee" || key === "currencyCode") output[key] = value
+  }
   const properties = fieldsSchema.parse(schema?.properties ?? {})
   if (properties.text) output.text = document.text
   const remaining = Object.entries(properties).filter(([code, field]) =>

@@ -15,3 +15,5 @@ OCR_IMAGE_TAG=$(git rev-parse HEAD) docker compose -f deploy/ocr/compose.yaml bu
 ## Reuse a saved document reading
 
 In Unsorted, Analyze with AI selects the active reader that produced the saved OCR blocks. It reuses complete blocks from that connection, keeps printed amounts at their original precision, and sends the remaining field prompts together in one text request. A different model receives the original document. Compare the request count in 9Router Usage before and after the second click.
+
+For block-based readings, TaxHacker also reads labeled tax and total rows from an unambiguous totals table. It preserves printed zeroes and decimal places and uses the currency attached to the amounts.

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
+import { fieldsFromBlocks } from "../ai/block-fields"
 import { requestLLM, type LLMConfig } from "../ai/providers/llmProvider"
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
@@ -71,4 +72,40 @@ it("keeps only the requested identifier column when a reader returns a whole tab
   }, true)
   expect(invoke).toHaveBeenCalledTimes(1)
   expect(r.output).toEqual({ custom_booking: "007-84" })
+})
+
+const totalsSchema = { properties: {
+  vat: schema.properties.vat, total: schema.properties.total,
+  tva_imprimee: { type: "string", description: "Printed tax." },
+  currencyCode: { type: "string", description: "Billing currency." },
+  booking: schema.properties.booking,
+} }
+
+it("reads tax and billing currency from a totals table even without a recognizable invoice title", async () => {
+  const blocks = [
+    { label: "text", content: "USD account and EUR account. Booking R-42" },
+    { label: "table", content: "<table><tr><td rowspan='3'>Payment terms</td><td>Subtotal</td><td>81.20</td></tr><tr><td>GST</td><td>0.00</td></tr><tr><td>Grand Total USD</td><td>81.20</td></tr></table>" },
+  ]
+  const call = vi.fn(async () => '{"vat":"99.11","currencyCode":"EUR","booking":"R-42"}')
+  const result = await fieldsFromBlocks({ text: "Supplier statement", blocks }, totalsSchema, call)
+  expect(call).toHaveBeenCalledTimes(1)
+  expect(call.mock.calls[0]).toEqual([["booking"], expect.any(String)])
+  expect(result.output).toEqual({ vat: "0.00", tva_imprimee: "0.00", currencyCode: "USD", total: "81.20", booking: "R-42" })
+})
+
+it("keeps the printed comma and scale for a nonzero tax and a currency after the amount", async () => {
+  const blocks = [{ label: "table", content: "<table><tr><td>TVA</td><td>17,045</td></tr><tr><td>Total</td><td>240,250 DT</td></tr></table>" }]
+  const result = await fieldsFromBlocks({ text: "Relevé", blocks }, totalsSchema, async () => "{}")
+  expect(result.output).toEqual({ vat: "17.045", tva_imprimee: "17,045", total: "240.250", currencyCode: "TND" })
+})
+
+it("leaves ambiguous tax columns, unrelated currencies and conflicting summaries unresolved", async () => {
+  const table = (rows: string[][]) => ({ label: "table", content: "<table>" + rows.map(row =>
+    "<tr>" + row.map(cell => "<td>" + cell + "</td>").join("") + "</tr>"
+  ).join("") + "</table>" })
+  const a = table([["Subtotal", "40.00"], ["VAT", "1", "000"], ["Bank", "USD"], ["Total", "40.00"]])
+  const b = table([["VAT", "8.00"], ["Total", "48.00 EUR"]])
+  const read = (blocks: typeof a[]) => fieldsFromBlocks({ text: "Statement", blocks }, totalsSchema, async () => "{}")
+  expect((await read([a])).output).toEqual({ total: "40.00" })
+  expect((await read([a, b])).output).toEqual({})
 })

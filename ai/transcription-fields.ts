@@ -193,31 +193,7 @@ function invoiceMerchant(lines: string[]) {
   }
 }
 
-export function fieldsFromTranscription(text: string, schema?: Record<string, unknown>) {
-  const fields: Record<string, string> = {}
-  const allowed = schema?.properties
-  if (!allowed || typeof allowed !== "object") return fields
-  const set = (key: string, value: string | undefined) => {
-    if (value !== undefined && Object.hasOwn(allowed, key)) fields[key] = value
-  }
-  const lines = text.split(/\r?\n/).map(labelLine)
-  const headers = lines.map(invoiceHeader).filter((h) => h !== undefined)
-  const id = unique(headers.map((h) => h.id))
-  if (!headers.length && !lines.some((s) => /^(?:facture|invoice|avoir)\b/i.test(s))) return fields
-  if (headers.length && !id) return fields
-
-  set("text", text)
-  set("numero_de_factur", id)
-  const dates = [
-    ...headers.map((h) => h.tail),
-    ...lines.filter((s) => /^(?:date de (?:la )?facture|invoice date|date\s*[:\d])/i.test(s)),
-  ]
-    .map(issueDate)
-    .filter((d) => d !== undefined)
-  set("issuedAt", unique(dates))
-  set("merchant", invoiceMerchant(lines))
-
-  const allAmounts = transcribedAmounts(lines)
+function assignMonetaryFields(lines: string[], allAmounts: Amount[], set: (key: string, value: string | undefined) => void) {
   const summaryStart = allAmounts.findIndex((a) => a.kind !== "gross")
   const hasPayment = lines.some((line, i) =>
     /^(?:acompte|avance payée|montant (?:déjà )?payé|deposit|amount paid|payment received)\s*[:=]?\s*[+-]?\d/i.test(
@@ -263,6 +239,51 @@ export function fieldsFromTranscription(text: string, schema?: Record<string, un
     if (/^[+-]?\d{1,3}[ '\u00a0\u202f’]\d{3}$/.test(printed) && threePlaces.includes(unit ?? "")) continue
     set(numericCode, decimal(printed, unit))
   }
+}
+
+// OCR tables preserve label/value rows even when the invoice heading was misread.
+export function fieldsFromTotalsTables(tables: string[][], schema?: Record<string, unknown>) {
+  const properties = schema?.properties
+  const fields: Record<string, string> = {}
+  if (!properties || typeof properties !== "object") return fields
+  const summaries = tables.map(lines => ({ lines, amounts: lines.map(amountLine).filter(a => a !== undefined) }))
+    .filter(({ amounts }) => amounts.some(a => a.kind === "gross") && amounts.some(a => a.kind === "vat" || a.kind === "net"))
+  if (summaries.length !== 1) return fields
+  const { lines, amounts } = summaries[0]
+  const unitsOnAmounts = new Set(amounts.flatMap(a => a.unit ? [a.unit] : []))
+  if (unitsOnAmounts.size > 1) return fields
+  assignMonetaryFields(lines, amounts, (code, value) => {
+    if (code === "currencyCode" && !unitsOnAmounts.size) return
+    if (value !== undefined && Object.hasOwn(properties, code)) fields[code] = value
+  })
+  return fields
+}
+
+export function fieldsFromTranscription(text: string, schema?: Record<string, unknown>) {
+  const fields: Record<string, string> = {}
+  const allowed = schema?.properties
+  if (!allowed || typeof allowed !== "object") return fields
+  const set = (key: string, value: string | undefined) => {
+    if (value !== undefined && Object.hasOwn(allowed, key)) fields[key] = value
+  }
+  const lines = text.split(/\r?\n/).map(labelLine)
+  const headers = lines.map(invoiceHeader).filter((h) => h !== undefined)
+  const id = unique(headers.map((h) => h.id))
+  if (!headers.length && !lines.some((s) => /^(?:facture|invoice|avoir)\b/i.test(s))) return fields
+  if (headers.length && !id) return fields
+
+  set("text", text)
+  set("numero_de_factur", id)
+  const dates = [
+    ...headers.map((h) => h.tail),
+    ...lines.filter((s) => /^(?:date de (?:la )?facture|invoice date|date\s*[:\d])/i.test(s)),
+  ]
+    .map(issueDate)
+    .filter((d) => d !== undefined)
+  set("issuedAt", unique(dates))
+  set("merchant", invoiceMerchant(lines))
+
+  assignMonetaryFields(lines, transcribedAmounts(lines), set)
   const rows = freightRows(lines)
   if (rows.length) set("lignes_de_factur", JSON.stringify(rows))
   return fields
