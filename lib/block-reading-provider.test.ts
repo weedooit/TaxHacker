@@ -193,6 +193,7 @@ it("lets the model confirm or decline printed pairs for new fields using the Set
   const props = invoke.mock.calls[0][1].response_format.schema.properties
   expect(props.rebate_printed.anyOf[0].properties.Rebate.enum).toEqual(["7,050"])
   expect(props.levy.anyOf).toBeUndefined()
+  expect(props.rebate_printed.anyOf[1].required).toEqual(["unverified"])
   expect(r.output).toEqual({ rebate_printed: "7,050", total: null, deposit_printed: null, levy: null })
   expect(r.fieldWarning).toContain("total")
   expect(r.modelText).toBe(answer)

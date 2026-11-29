@@ -84,7 +84,7 @@ export function imageFieldSchema(schema: unknown, matches: FieldMatches, choices
   for (const [code, { label, value }] of matches) {
     if (!Object.hasOwn(scalar, code) || properties[code].type === "boolean") continue
     fields[code] = { description: properties[code].description, anyOf: [
-      choice(label, { type: "string", enum: [value] }), { type: "null" },
+      choice(label, { type: "string", enum: [value] }), choice("unverified", { type: "string", minLength: 1 }),
     ] }
   }
   if (properties.items?.type === "array") {
@@ -93,7 +93,12 @@ export function imageFieldSchema(schema: unknown, matches: FieldMatches, choices
       items: { type: "object", properties: scalar, additionalProperties: false },
     }
   }
-  return { type: "object" as const, properties: fields, required: Object.keys(fields), additionalProperties: false }
+  // Review grounded values together before long transcriptions and line items.
+  const keys = [...Object.keys(fields).filter(code => matches.has(code)),
+    ...Object.keys(fields).filter(code => !matches.has(code) && code !== "text" && code !== "items"),
+    ...["text", "items"].filter(code => Object.hasOwn(fields, code) && !matches.has(code))]
+  const ordered = Object.fromEntries(keys.map(code => [code, fields[code]]))
+  return { type: "object" as const, properties: ordered, required: keys, additionalProperties: false }
 }
 
 export function parseImageFields(text: string, schema: unknown, matches: FieldMatches, documentText = "") {

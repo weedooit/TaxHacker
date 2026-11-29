@@ -139,7 +139,7 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
       ].join("\n")
       const instruction = [
         "Fill these JSON keys: " + schema.required.join(", "),
-        "For suggested printed values, follow each Settings prompt. Confirm a match by returning its printed label and value in an object. If the suggested source is missing, ambiguous, or answers a different question, return null. For fields that explicitly name a required label, supply a verbatim quote containing both the label and value, or null.",
+        "For suggested printed values, follow each Settings prompt. Confirm a match by returning its printed label and value in an object. Review every suggested pair before writing the transcription. If the pair contradicts the page or the field instruction, use an object with the key unverified and the reason for that field. For fields that explicitly name a required label, supply a verbatim quote containing both the label and value, or null.",
         "Suggested label/value pairs by field: " + JSON.stringify(Object.fromEntries(matches)),
       ].join("\n")
       const images = await Promise.all(attachments.map(async page => {
