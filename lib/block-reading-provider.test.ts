@@ -109,3 +109,42 @@ it("leaves ambiguous tax columns, unrelated currencies and conflicting summaries
   expect((await read([a])).output).toEqual({ total: "40.00" })
   expect((await read([a, b])).output).toEqual({})
 })
+
+it("reads the VAT charge beside its base and rate, even when the reader proposes combined taxes", async () => {
+  const blocks = [{ label: "table", content: `<table>
+    <tr><td>Stamp duty</td><td>2,000 DT</td></tr>
+    <tr><td>Reduced VAT Rate (80,000 DT at 5,5 %)</td><td>4,400 DT</td></tr>
+    <tr><td>Total tax</td><td>6,400 DT</td></tr>
+    <tr><td>Total de la facture TTC</td><td>86,400 DT</td></tr>
+  </table>` }]
+  const read = vi.fn(async () => '{"vat":"6,400","tva_imprimee":"6,400","booking":null}')
+  const result = await fieldsFromBlocks({ text: "Receipt", blocks }, totalsSchema, read)
+  expect(read.mock.calls[0]).toEqual([["booking"], expect.any(String)])
+  expect(result.output).toEqual({ vat: "4.400", tva_imprimee: "4,400", total: "86.400", currencyCode: "TND" })
+})
+
+it("does not take VAT from a taxable base, a rate alone or combined taxes including a stamp", async () => {
+  const blocks = [{ label: "table", content: `<table>
+    <tr><td>Subtotal</td><td>80.00</td></tr>
+    <tr><td>Reduced VAT Rate (80.00 EUR at 5 %)</td><td></td></tr>
+    <tr><td>Stamp duty</td><td>2.00</td></tr>
+    <tr><td>Total tax</td><td>6.00</td></tr>
+    <tr><td>Grand total</td><td>86.00 EUR</td></tr>
+  </table>` }]
+  const result = await fieldsFromBlocks({ text: "Receipt", blocks }, totalsSchema, async () =>
+    '{"vat":"6.00","tva_imprimee":{"value":"6.00","block":0,"quote":"Total tax 6.00"}}'
+  )
+  expect(result.output).toEqual({ total: "86.00", currencyCode: "EUR" })
+})
+
+it("leaves distinct rate charges unresolved when there is no printed VAT total", async () => {
+  const blocks = [{ label: "table", content: `<table>
+    <tr><td>VAT (20.00 EUR at 5 %)</td><td>1.00 EUR</td></tr>
+    <tr><td>VAT (5.00 EUR at 20 %)</td><td>1.00 EUR</td></tr>
+    <tr><td>Total taxes</td><td>2.00 EUR</td></tr>
+    <tr><td>Invoice Total</td><td>27.00 EUR</td></tr>
+  </table>` }]
+  const result = await fieldsFromBlocks({ text: "Receipt", blocks }, totalsSchema, async () => '{"vat":"2.00"}')
+  expect(result.output.vat).toBeUndefined()
+  expect(result.output.tva_imprimee).toBeUndefined()
+})

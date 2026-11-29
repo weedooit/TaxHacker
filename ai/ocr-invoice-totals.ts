@@ -9,7 +9,7 @@ type Candidate = Label & { amount: string }
 const labels: [RegExp, Field, number][] = [
   [/^(?:totaltva|montant(?:dela)?tva|totalvat|vattotal|vatamount|totaliva|importeiva|totaltax|taxamount|gsttotal|totalgst|اجماليالضريبة|مبلغالضريبة)$/, "vat", 2],
   [/^(?:tva|iva|vat|gst|mwst|salestax|tax|الضريبةعلىالقيمةالمضافة|الاداءعلىالقيمةالمضافة)$/, "vat", 1],
-  [/^(?:grandtotal|invoicetotal|totalfacture|totalgeneral|montanttotal|المجموعالعام|اجماليالفاتورة)$/, "total", 4],
+  [/^(?:grandtotal|invoicetotal|totalfacture|total(?:dela)?facturettc|totalgeneral|montanttotal|المجموعالعام|اجماليالفاتورة)$/, "total", 4],
   [/^(?:netapayer|montantapayer|totalapayer|totalpayable|netpayable|صافيللدفع|الصافيللدفع)$/, "total", 3],
   [/^(?:totalttc|netttc|ttc|totalincl(?:uding)?(?:vat|tax)|gross(?:total|amount)|totalconiva|المجموعباحتسابالاداء)$/, "total", 2],
   [/^(?:total|amountdue|totaldue|المجموع|الاجمالي)$/, "total", 1],

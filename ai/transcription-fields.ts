@@ -57,7 +57,15 @@ function issueDate(value: string) {
 }
 
 type AmountKind = "net" | "vat" | "stamp" | "gross" | "fodec"
-type Amount = { kind: AmountKind; printed: string; unit?: string; rank: number; rate?: string; payable?: boolean }
+type Amount = { kind: AmountKind; printed: string; unit?: string; rank: number; rate?: string; payable?: boolean; genericTax?: boolean }
+
+// A VAT row may print its taxable base and percentage inside the label.
+// Only the separate amount following the complete label is a VAT charge.
+function vatBasisLabel(label: string) {
+  const parts = label.match(/^(.+?)\s*\((.+?)\s+(?:at|à|@|×|x)\s*(\d+(?:[.,]\d+)?\s*%)\s*\)$/iu)
+  if (!parts || !/(?:^|\s)(?:vat|tva|gst|iva)(?:\s+rate)?$/i.test(parts[1]) || decimal(parts[2]) === undefined) return
+  return `VAT ${parts[3]}`
+}
 
 function amountLine(line: string): Amount | undefined {
   const m = line.match(
@@ -77,12 +85,12 @@ function amountLine(line: string): Amount | undefined {
     return { ...value, kind: "stamp" }
   if (/^(?:total|montant)?fodec$/.test(key)) return { ...value, kind: "fodec" }
   if (/^(?:montant)?netttc$/.test(key)) return { ...value, kind: "gross", rank: 1 }
-  const label = classifyInvoiceAmount(labelText)
+  const label = classifyInvoiceAmount(vatBasisLabel(labelText) ?? labelText)
   if (label?.field === "vat") {
     const rate = labelText.match(/\d+(?:[.,]\d+)?\s*%/)?.[0]
     // A bare VAT label followed by a long digit string in the letterhead can be a registration number.
     if (label.priority === 1 && !rate && !value.unit && /^\d{7,}$/.test(value.printed)) return
-    return { ...value, kind: "vat", rank: label.priority, rate }
+    return { ...value, kind: "vat", rank: label.priority, rate, genericTax: /^(?:tax|totaltax|taxamount)$/.test(key) }
   }
   if (label?.field === "total") {
     // A standalone final Total after the tax summary includes fees added after a net TTC.
@@ -201,7 +209,11 @@ function assignMonetaryFields(lines: string[], allAmounts: Amount[], set: (key: 
     )
   )
   const stampIndex = allAmounts.findIndex((a) => a.kind === "stamp" && /[1-9]/.test(a.printed))
+  const hasSpecificTax = allAmounts.some(a =>
+    (a.kind === "vat" && !a.genericTax) || ((a.kind === "stamp" || a.kind === "fodec") && /[1-9]/.test(a.printed))
+  )
   const amounts = allAmounts.filter((a, i) => {
+    if (a.genericTax && hasSpecificTax) return false
     if (a.kind !== "gross") return true
     if (a.payable && hasPayment) return false
     if (a.rank <= 2 && i < stampIndex) return false

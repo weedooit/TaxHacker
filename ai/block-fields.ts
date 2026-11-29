@@ -2,6 +2,7 @@ import type { readBlockDocument } from "../lib/model-reading"
 import { DomUtils, parseDocument } from "htmlparser2"
 import { z } from "zod"
 import { fieldsFromTotalsTables, fieldsFromTranscription, printedStampCode, printedStampInReading } from "./transcription-fields"
+import { decimal } from "./ocr-invoice-totals"
 import { asksForIdentifier, supportedValue } from "./prompt-fields"
 
 type Document = NonNullable<ReturnType<typeof readBlockDocument>>
@@ -23,6 +24,21 @@ function monetaryRows(table: string) {
     if (cells.length > 2 && !(cells.length === 3 && cells.slice(1).some(cell => /^[A-Z]{2,3}$/.test(cell)))) return ""
     return cells.join(" ")
   })
+}
+
+// Compare monetary values independently of the number of printed trailing zeroes.
+function amountKey(value: string) {
+  return decimal(value)?.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "")
+}
+
+function combinedTaxValues(rows: string[]) {
+  const amounts = new Set<string>()
+  for (const row of rows) {
+    const match = row.trim().match(/^(?:total\s+(?:des\s+)?tax(?:es)?|tax(?:es)?\s+total)\s*[:=]?\s+(.+)$/i)
+    const amount = match && amountKey(match[1])
+    if (amount) amounts.add(amount)
+  }
+  return amounts
 }
 
 // The SDK represents tables as HTML. Tie an identifier to its actual column,
@@ -55,6 +71,7 @@ export async function fieldsFromBlocks(
     field.description?.trim() && ["string", "number", "boolean"].includes(field.type) && !Object.hasOwn(output, code)
   )
   if (!remaining.length) return { output }
+  const combinedTaxes = combinedTaxValues([...tables.flat(), ...document.text.split(/\r?\n/)])
   const blocks = document.blocks.map((b, block) => ({ block, ...b }))
   const warning = "Some fields could not be verified against the OCR blocks. Review the original model output."
   try {
@@ -93,6 +110,8 @@ export async function fieldsFromBlocks(
       // A freight reference does not identify the invoice, even if both occur on this page.
       if (code === "numero_de_factur" && !/(?:facture|invoice|avoir|credit note|فاتورة)/iu.test(evidence)) continue
       if ((code === printedStampCode || code === "fiscal_timbre") && value !== printedStampInReading(document.text)) continue
+      // Without an independently extracted VAT charge, the combined tax total cannot attest to VAT.
+      if ((code === "vat" || code === "tva_imprimee") && typeof value === "string" && combinedTaxes.has(amountKey(value) ?? "")) continue
       if (code === "fodec_imprime" && !/\bFODEC\b/i.test(evidence)) continue
       if ((code === "vat_rate" || code === "taux_tva_imprime") && !/[%٪]/u.test(evidence)) continue
       if (code === "issuedAt" && (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))) continue
