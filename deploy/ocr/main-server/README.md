@@ -4,7 +4,7 @@ Each Compose override pins one existing service to a published linux/amd64 image
 
 | Service | Compose override | Image source |
 | --- | --- | --- |
-| 9Router · `router` | [9router.compose.yaml](9router.compose.yaml) | [weedooit/9router at 68b5067](https://github.com/weedooit/9router/commit/68b506774dcd8e03e851c849829a83bc617230d5) |
+| 9Router · `router` | [9router.compose.yaml](9router.compose.yaml) | [weedooit/9router at 6643d67](https://github.com/weedooit/9router/commit/6643d67a98c14db62f65372ce3f162507fcd36eb) |
 | TaxHacker · `app` | [taxhacker.compose.yaml](taxhacker.compose.yaml) | [weedooit/TaxHacker at 5ff1149](https://github.com/weedooit/TaxHacker/commit/5ff1149e5591e733b1f937be55679244d42dab05) |
 
 Verify the running image references, then use **Unsorted → Analyze with AI** on MAS. Compare the displayed VAT, total and raw page JSON to the reference invoice and verify the new successful page in 9Router Usage.
