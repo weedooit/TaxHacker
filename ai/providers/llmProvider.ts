@@ -1,3 +1,4 @@
+import { verifyInvoiceContext, type InvoiceContext } from "../invoice-context"
 import { extractPromptFields, missingStructuredFields, type PromptField } from "../prompt-fields"
 import { invoiceFieldsFromModelText } from "../transcription-fields"
 import type { InvoicePage } from "../attachments"
@@ -33,6 +34,7 @@ export interface LLMRequest {
   schema?: Record<string, unknown>
   attachments?: any[]
   invoicePages?: InvoicePage[]
+  invoiceContext?: InvoiceContext
   fieldChoices?: Record<string, string[]>
   loadDocumentText?: () => Promise<string>
   loadPages?: () => Promise<InvoicePage[]>
@@ -159,6 +161,7 @@ async function requestLLMUnified(config: LLMConfig, req: LLMRequest): Promise<LL
       ] })], { signal: AbortSignal.timeout(480000), response_format: format })
       const raw = typeof answer.content === "string" ? answer.content : answer.content.map(part => part.type === "text" ? part.text : "").join("")
       const { output, invalid, verifiedFields } = parseImageFields(raw, req.schema, matches, text)
+      if (req.invoiceContext && text) verifyInvoiceContext(output, verifiedFields, text, req.invoiceContext)
       return {
         output, verifiedFields, modelText: raw, imageFields: true, modelId: config.model, provider: config.provider,
         fieldWarning: invalid.length ? "Check the raw response for these unverified fields: " + invalid.join(", ") : undefined,

@@ -173,7 +173,7 @@ export function printedStampInReading(raw: string, structured?: Record<string, u
   return unique(stamps.map(({ printed }) => printed))
 }
 
-function invoiceMerchant(lines: string[]) {
+export function invoiceMerchant(lines: string[]) {
   const suppliers = lines.flatMap(
     (s) => s.match(/^(?:fournisseur|[ée]metteur|supplier|seller)\s*:\s*(.+)$/i)?.slice(1) ?? []
   )

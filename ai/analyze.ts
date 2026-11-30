@@ -7,6 +7,7 @@ import { getSettings } from "@/models/settings"
 import { prisma } from "@/lib/db"
 import type { ModelReading } from "@/lib/model-reading"
 import type { ImageFieldValues } from "./image-fields"
+import type { InvoiceContext } from "./invoice-context"
 import type { PromptField } from "./prompt-fields"
 import type { InvoicePage } from "./attachments"
 import { requestLLM } from "./providers/llmProvider"
@@ -29,7 +30,8 @@ export async function analyzeTransaction(
   savedReading?: ModelReading,
   promptForFields?: (codes: string[]) => string,
   loadDocumentText?: () => Promise<string>,
-  fieldChoices?: Record<string, string[]>
+  fieldChoices?: Record<string, string[]>,
+  invoiceContext?: InvoiceContext
 ): Promise<ActionState<AnalysisResult>> {
   const settings = await getSettings(userId, true)
 
@@ -44,6 +46,7 @@ export async function analyzeTransaction(
       promptForFields,
       loadDocumentText,
       fieldChoices,
+      invoiceContext,
       keepModelText: true,
       promptFields,
     }, selectedId !== undefined)

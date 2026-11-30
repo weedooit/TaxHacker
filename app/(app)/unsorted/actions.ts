@@ -17,7 +17,7 @@ import {
   safePathJoin,
   unsortedFilePath,
 } from "@/lib/files"
-import { DEFAULT_PROMPT_ANALYSE_NEW_FILE } from "@/models/defaults"
+import { DEFAULT_FIELDS, DEFAULT_PROMPT_ANALYSE_NEW_FILE } from "@/models/defaults"
 import { getSettings } from "@/models/settings"
 import { getFields } from "@/models/fields"
 import { getCategories } from "@/models/categories"
@@ -75,6 +75,10 @@ export async function analyzeFileAction(
   )
 
   const schema = fieldsToJsonSchema(fields)
+  const usesStandardPrompt = (code: string) => {
+    const prompt = fields.find(field => field.code === code)?.llm_prompt
+    return Boolean(prompt && prompt === DEFAULT_FIELDS.find(field => field.code === code)?.llm_prompt)
+  }
 
   const results = await analyzeTransaction(
     buildPrompt(), schema, () => loadAttachmentsForAI(user, ownedFile), ownedFile.id, user.id,
@@ -85,7 +89,11 @@ export async function analyzeFileAction(
       if (field.llm_prompt?.includes("{categories.code}")) return [[field.code, categories.map(row => row.code)]]
       if (field.llm_prompt?.includes("{projects.code}")) return [[field.code, projects.map(row => row.code)]]
       return []
-    }))
+    })),
+    {
+      verifyMerchant: usesStandardPrompt("merchant"),
+      categories: usesStandardPrompt("categoryCode") ? categories : [],
+    }
   )
 
   if (results.data?.tokensUsed && results.data.tokensUsed > 0) {
