@@ -15,6 +15,8 @@ import { CircleCheckBig, Edit, GripVertical } from "lucide-react"
 import Link from "next/link"
 import { type FormEvent, useRef, useState } from "react"
 
+const EMPTY_PROVIDER_VALUES = { apiKey: "", model: "", baseUrl: "" }
+
 function getInitialProviderOrder(settings: Record<string, string>) {
   let order: string[] = []
   if (settings.llm_providers === undefined) {
@@ -71,7 +73,7 @@ export default function LLMSettingsForm({
     setProviderValues((prev) => ({
       ...prev,
       [providerKey]: {
-        ...prev[providerKey],
+        ...(prev[providerKey] ?? EMPTY_PROVIDER_VALUES),
         [field]: value,
       },
     }))
@@ -190,7 +192,7 @@ function DndProviderBlocks({
             settings={settings}
             onRemove={() => setProviderOrder((order) => order.filter((key) => key !== providerKey))}
             providerKey={providerKey}
-            value={providerValues[providerKey] || { apiKey: "", model: "", baseUrl: "" }}
+            value={providerValues[providerKey] ?? EMPTY_PROVIDER_VALUES}
             handleValueChange={handleProviderValueChange}
           />
         ))}
