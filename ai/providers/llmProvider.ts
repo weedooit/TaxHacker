@@ -23,6 +23,7 @@ export interface LLMConfig {
   baseUrl?: string
   custom?: boolean
   imageFields?: boolean
+  maxOutputTokens?: number
 }
 
 export interface LLMSettings {
@@ -59,11 +60,12 @@ export interface LLMResponse {
   status?: number
 }
 
-function createChatClient(config: LLMConfig, maxRetries?: number, maxTokens?: number) {
+function createChatClient(config: LLMConfig, maxRetries?: number, defaultMaxTokens?: number) {
+  const maxTokens = config.maxOutputTokens ?? defaultMaxTokens
   const options = { model: config.model, apiKey: config.apiKey, temperature: 0, maxRetries, maxTokens }
   switch (config.provider) {
     case "openai": return new ChatOpenAI(options)
-    case "google": return new ChatGoogleGenerativeAI(options)
+    case "google": return new ChatGoogleGenerativeAI({ ...options, maxOutputTokens: maxTokens })
     case "mistral": return new ChatMistralAI(options)
     case "openai_compatible":
       return new ChatOpenAI({ ...options, apiKey: config.apiKey || "not-needed", configuration: { baseURL: config.baseUrl?.trim() } })

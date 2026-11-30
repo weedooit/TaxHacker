@@ -19,7 +19,7 @@ import { createProject, deleteProject, updateProject } from "@/models/projects"
 import { getSettings, SettingsMap, updateSettings } from "@/models/settings"
 import { prisma } from "@/lib/db"
 import { probeConnection } from "@/ai/providers/llmProvider"
-import { providerConfig, isConfigured, type ProviderDraft } from "@/lib/analysis-models"
+import { providerConfig, isConfigured, parseOutputTokenLimit, type ProviderDraft } from "@/lib/analysis-models"
 import { isCustomProvider, providerMeta } from "@/lib/llm-providers"
 import config from "@/lib/config"
 import { updateUser } from "@/models/users"
@@ -50,6 +50,14 @@ export async function saveSettingsAction(
     }
     const existing = await getSettings(user.id, true)
     for (const id of order) {
+      const limitKey = id + "_max_output_tokens"
+      const input = formData.get(limitKey)
+      if (input !== null) {
+        if (typeof input !== "string" || (input.trim() && !parseOutputTokenLimit(input.trim()))) {
+          return { success: false, error: "Max output tokens must be a positive whole number." }
+        }
+        if (input.trim() !== (existing[limitKey] || "")) changes.set(limitKey, input.trim())
+      }
       const enabled = formData.get(id + "_enabled")
       if (enabled === "true" || enabled === "false") changes.set(id + "_enabled", enabled)
     }
@@ -73,7 +81,7 @@ export async function saveSettingsAction(
       if (key) changes.set(id + "_api_key", key)
     }
     const removed = (existing.llm_providers || "").split(",").filter((id) => isCustomProvider(id) && !order.includes(id))
-    const obsolete = removed.flatMap((id) => ["_label", "_format", "_model", "_base_url", "_api_key", "_enabled"].map((suffix) => id + suffix))
+    const obsolete = removed.flatMap((id) => ["_label", "_format", "_model", "_base_url", "_api_key", "_enabled", "_max_output_tokens"].map((suffix) => id + suffix))
     await prisma.$transaction([
       prisma.setting.deleteMany({ where: { userId: user.id, code: { in: obsolete } } }),
       ...Array.from(changes, ([code, value]) => prisma.setting.upsert({
@@ -98,6 +106,12 @@ export async function testModelConnection(id: string, draft: ProviderDraft) {
   }
   const saved = await getSettings(user.id, true)
   const settings = { ...saved, [meta.modelName]: draft.model.trim(), [id + "_format"]: draft.format }
+  if (draft.maxOutputTokens !== undefined) {
+    if (typeof draft.maxOutputTokens !== "string" || (draft.maxOutputTokens.trim() && !parseOutputTokenLimit(draft.maxOutputTokens.trim()))) {
+      return { success: false, message: "Max output tokens must be a positive whole number." }
+    }
+    settings[id + "_max_output_tokens"] = draft.maxOutputTokens.trim()
+  }
   if (meta.baseUrlName) {
     const baseUrl = draft.baseUrl.trim()
     let url: URL

@@ -1,5 +1,7 @@
 # OCR recipe image
 
+In **LLM Settings**, **Max output tokens** sets the response limit for each chat model. Leave it blank to use the existing defaults. For Cloudflare Mistral Small 3.1 via 9Router, enter `2048` to allow a complete invoice JSON response.
+
 The Custom provider form in Settings → LLM settings saves one key per provider. Drag a provider to set analysis priority. OCR providers post full page images to the configured gateway. Analyze with AI retains the untouched JSON per page and the raw text, and associates identified VAT and total values with the analysis fields. The amounts are decimal strings in the file analysis. The transaction ledger stores decimal cents to preserve TND amounts to the millime.
 
 For a new GLM field, open Settings → Custom Fields, add a field and enter its LLM Prompt. In Unsorted, select the configured GLM chat model and use Analyze with AI. TaxHacker uses that same model to extract missing custom fields from its transcription and check their supporting text. For a saved transaction, select the empty field and click Fill empty fields from saved text. Review the proposed value and click Save Transaction. The original transcription remains available on the attachment.

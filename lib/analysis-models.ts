@@ -2,7 +2,13 @@ import type { LLMConfig } from "@/ai/providers/llmProvider"
 import { isCustomProvider, providerMeta, PROVIDERS } from "./llm-providers"
 
 export type AnalysisModelOption = { id: string; name: string; model: string }
-export type ProviderDraft = { model: string; baseUrl: string; format: string; apiKey: string }
+export type ProviderDraft = { model: string; baseUrl: string; format: string; apiKey: string; maxOutputTokens?: string }
+
+export function parseOutputTokenLimit(value: string | undefined) {
+  if (!value || !/^\d+$/.test(value)) return undefined
+  const tokens = Number(value)
+  return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : undefined
+}
 
 export function providerConfig(settings: Record<string, string>, id: string): LLMConfig | undefined {
   const meta = providerMeta(id)
@@ -18,6 +24,7 @@ export function providerConfig(settings: Record<string, string>, id: string): LL
     baseUrl: meta.baseUrlName ? settings[meta.baseUrlName] || meta.defaultBaseUrl : undefined,
     custom,
     imageFields: custom && format === "vision_json",
+    maxOutputTokens: custom && format === "ocr" ? undefined : parseOutputTokenLimit(settings[id + "_max_output_tokens"]),
   }
 }
 

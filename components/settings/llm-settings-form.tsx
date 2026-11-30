@@ -217,6 +217,7 @@ function SortableProviderBlock({ id, settings, onRemove, providerKey, value, han
   const custom = isCustomProvider(providerKey)
   const [enabled, setEnabled] = useState(settings[id + "_enabled"] !== "false")
   const [format, setFormat] = useState(settings[id + "_format"] || "chat")
+  const [maxOutputTokens, setMaxOutputTokens] = useState(settings[id + "_max_output_tokens"] || "")
   const [checking, setChecking] = useState(false)
   const [result, setResult] = useState<{ success: boolean; message: string } | null>(null)
   const revision = useRef(0)
@@ -229,7 +230,7 @@ function SortableProviderBlock({ id, settings, onRemove, providerKey, value, han
     setChecking(true)
     setResult(null)
     try {
-      const response = await testModelConnection(id, { ...value, format })
+      const response = await testModelConnection(id, { ...value, format, maxOutputTokens: format === "ocr" ? undefined : maxOutputTokens })
       if (revision.current === version) setResult(response)
     } catch {
       if (revision.current === version) setResult({ success: false, message: "Could not complete the connection test." })
@@ -310,6 +311,14 @@ function SortableProviderBlock({ id, settings, onRemove, providerKey, value, han
           className="w-full border rounded px-2 py-1"
           placeholder="Base URL (e.g. http://localhost:11434/v1)"
         />
+      )}
+      {format !== "ocr" && (
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          Max output tokens
+          <input type="number" min="1" step="1" name={id + "_max_output_tokens"} value={maxOutputTokens}
+            onChange={event => setMaxOutputTokens(event.target.value)} placeholder="Default"
+            className="w-28 rounded border px-2 py-1" />
+        </label>
       )}
       <div className="flex flex-wrap items-center gap-3">
         <label className="inline-flex items-center gap-2 text-sm">
