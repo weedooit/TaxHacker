@@ -1,3 +1,3 @@
 services:
   router:
-    image: ghcr.io/weedooit/9router-ocr@sha256:8806d6fe5b5afca050e3c41ff5b083b495e230c486553131af9fa7e02c1bbed1
+    image: ghcr.io/weedooit/9router-ocr@sha256:45ad1a004be38c3d4572317d7bc31c64a60aeba63bc6c41204260fac65f287ab
